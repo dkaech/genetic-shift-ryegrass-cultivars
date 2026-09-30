@@ -1,0 +1,161 @@
+
+```{r}
+# Compute allele frequency
+allele_frequency <- pooldata_raw@refallele.readcount / pooldata_raw@readcoverage
+# Set colnames
+colnames(allele_frequency) <- pooldata_raw@poolnames
+
+# Transpose matrix
+allele_frequency_t <- t(allele_frequency)
+
+# a. Remove greenhouse samples
+unique_id_pm <- filter(unique_id, !is.na(Management)) |> 
+    # PlotID is added and used in the PERMANOVA to ensure that permutations respect the repeated‑measures structure, because the same plot is sampled across years and thus observations within a plot are not independent.
+    mutate(plot_id = paste(Location, Plot, sep = "_"))
+
+# b. Keep single cultivar samples
+unique_id_pm_sc <- unique_id_pm |> 
+    filter(!str_detect(Cultivar, "_"))
+
+# c. Keep mixtures
+unique_id_pm_mx <- unique_id_pm |> 
+    filter(str_detect(Cultivar, "_"))
+
+# Kepp only allele frequencies of samples present in filtered unique id
+# a. All field samples
+allele_frequency_t_filtered <- allele_frequency_t[rownames(allele_frequency_t) %in% unique_id_pm$Sample, , drop = FALSE]
+
+# b. Single-cultivar samples
+allele_frequency_t_filtered_sc <- allele_frequency_t[rownames(allele_frequency_t) %in% unique_id_pm_sc$Sample, , drop = FALSE]
+
+# c. Mixtures
+allele_frequency_t_filtered_mx <- allele_frequency_t[rownames(allele_frequency_t) %in% unique_id_pm_mx$Sample, , drop = FALSE]
+
+
+# Align row order of allele frequency to that of filtered unique id (needs to be done as distance matrix and sample information are separately added in PERMANOVA and need to have the same sample order)
+# a. All field samples
+allele_frequency_t_filtered <- allele_frequency_t_filtered[match(unique_id_pm$Sample, rownames(allele_frequency_t_filtered)), , drop = FALSE]
+
+# b. Single-cultivar samples
+allele_frequency_t_filtered_sc <- allele_frequency_t_filtered_sc[match(unique_id_pm_sc$Sample, rownames(allele_frequency_t_filtered_sc)), , drop = FALSE]
+
+# c. Mixtures
+allele_frequency_t_filtered_mx <- allele_frequency_t_filtered_mx[match(unique_id_pm_mx$Sample, rownames(allele_frequency_t_filtered_mx)), , drop = FALSE]
+```
+
+```{r}
+#| eval: false
+
+# In this cell, code is not run to reduce rendering time
+
+# Genetic distance matrix
+# a. All field samples
+d_pm <- dist(allele_frequency_t_filtered, method = "euclidean")
+
+# b. Single-cultivar samples
+d_pm_sc <- dist(allele_frequency_t_filtered_sc, method = "euclidean")
+
+# c. Mixtures
+d_pm_mx <- dist(allele_frequency_t_filtered_mx, method = "euclidean")
+
+# PERMANOVA
+# 1. Define permutation design:
+#  - blocks: set experimental unit (plot id = combination of location and plot number)
+#  - type: randomize within experimental unit
+#  - nperm: number of permutations
+# a. All field samples
+perm_design <- how(blocks = unique_id_pm$plot_id, within = Within(type = "free"), nperm = 9999)
+
+# b. Single-cultivar samples
+perm_design_sc <- how(blocks = unique_id_pm_sc$plot_id, within = Within(type = "free"), nperm = 9999)
+
+# c. Mixtures
+perm_design_mx <- how(blocks = unique_id_pm_mx$plot_id, within = Within(type = "free"), nperm = 9999)
+
+# 2. Run
+
+# a. All field samples
+# Reproducibility
+set.seed(11)
+
+# PERMANOVA with main factors
+# by = "margin": independent of the factor order set in the model equation
+# parallel = 16: use 16 cores (adapt depending on machine!)
+fit_main <- adonis2(
+    d_pm ~ Location + Year + Management + Cultivar, 
+    data = unique_id_pm, 
+    by = "margin", 
+    permutations = perm_design, 
+    parallel = 16
+)
+
+# Save object for faster loading
+save(fit_main, file = "../02_Results/05_permanova_main.RData")
+
+# b. Single-cultivar samples
+# Reproducibility
+set.seed(11)
+
+# PERMANOVA with main factors
+# by = "margin": independent of the factor order set in the model equation
+# parallel = 16: use 16 cores (adapt depending on machine!)
+fit_main_sc <- adonis2(
+    d_pm_sc ~ Location + Year + Management + Cultivar, 
+    data = unique_id_pm_sc, 
+    by = "margin", 
+    permutations = perm_design_sc, 
+    parallel = 16
+)
+
+# Save object for faster loading
+save(fit_main_sc, file = "../02_Results/05_permanova_main_singlecultivar.RData")
+
+
+# c. Mixtures
+
+# Reproducibility
+set.seed(11)
+
+# PERMANOVA with main factors
+# by = "margin": independent of the factor order set in the model equation
+# parallel = 16: use 16 cores (adapt depending on machine!)
+fit_main_mx <- adonis2(
+    d_pm_mx ~ Location + Year + Management + Cultivar, 
+    data = unique_id_pm_mx, 
+    by = "margin", 
+    permutations = perm_design_mx, 
+    parallel = 16
+)
+
+# Save object for faster loading
+save(fit_main_mx, file = "../02_Results/05_permanova_main_mixtures.RData")
+```
+
+
+```{r}
+# 3. Print results
+
+# a. All field samples
+
+# Load permanova object
+load("../02_Results/05_permanova_main.RData")
+
+# Print PERMANOVA output
+fit_main
+
+# b. Single-cultivar samples
+
+# Load permanova object
+load("../02_Results/05_permanova_main_singlecultivar.RData")
+
+# Print PERMANOVA output
+fit_main_sc
+
+# c. Mixtures
+
+# Load permanova object
+load("../02_Results/05_permanova_main_mixtures.RData")
+
+# Print PERMANOVA output
+fit_main_mx
+```

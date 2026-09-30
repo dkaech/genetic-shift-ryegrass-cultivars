@@ -1,0 +1,118 @@
+
+Similarly to DAPC version 1, cultivars could be separated using PCA (@fig-pca).
+
+```{r}
+#| label: fig-pca
+#| fig-cap: "PCA based on six perennial ryegrass cultivars: Arara (Ara), Araias (Ari), Repentinia (Rep), Arcturus (Arc), Artonis (Art), Algira (Alg). Cultivars not grown in field experiment(i.e., in greenhouse experiment) are marked with black circles."
+#| fig-cap-location: bottom
+
+pca_plot_multiple <- function(data_in, point_colors = NULL, invert_x = FALSE, invert_y = FALSE){
+
+    pca_data <- data_in |>
+        left_join(cultivar_colors, by = "Cultivar")
+
+
+    pca_data_mat <- pca_data |> 
+        select(where(is.numeric)) |> 
+        as.matrix()
+
+
+    pca <- prcomp(pca_data_mat)
+
+
+    pca_var_exp <- (pca$sdev^2) / sum(pca$sdev^2)
+
+    pca_ggdata <- pca$x |> 
+        as.data.frame() |> 
+        bind_cols(
+            pca_data |> 
+            select(!where(is.numeric))
+        )
+
+    pca_centroids <- pca_ggdata |> 
+        group_by(Cultivar) |> 
+        summarise(across(where(is.numeric), ~ mean(.x, na.rm = TRUE)))
+ 
+    pca_xaxis <- "PC1"
+    pca_yaxis <- "PC2"
+
+    pca_x_lab <- paste0(pca_xaxis, " (", round(pca_var_exp[as.numeric(str_extract(pca_xaxis, "\\d+"))] * 100, 1), "%)")
+    pca_y_lab <- paste0(pca_yaxis, " (", round(pca_var_exp[as.numeric(str_extract(pca_yaxis, "\\d+"))] * 100, 1), "%)")
+
+    if (invert_x) {
+        pca_ggdata[[pca_xaxis]] <- pca_ggdata[[pca_xaxis]] * -1
+        pca_centroids[[pca_xaxis]] <- pca_centroids[[pca_xaxis]] * -1
+    }
+
+    if (invert_y) {
+        pca_ggdata[[pca_yaxis]] <- pca_ggdata[[pca_yaxis]] * -1
+        pca_centroids[[pca_yaxis]] <- pca_centroids[[pca_yaxis]] * -1
+    }
+
+    ggplot(pca_ggdata, aes(x = .data[[pca_xaxis]], y = .data[[pca_yaxis]])) +
+        # Samples
+        geom_point(aes(color = Cultivar), size = 3, alpha = .4) +
+        {if (!is.null(point_colors)) scale_color_manual(values = point_colors, drop = FALSE)} +
+        # Group labels
+        geom_text_repel(
+            data = pca_centroids,
+            aes(x = .data[[pca_xaxis]], y = .data[[pca_yaxis]], label = Cultivar),
+            fontface = "bold",
+            size = 5,
+            color = "black",
+            box.padding = 1,
+            min.segment.length = Inf
+        ) +
+        # Highlight greenhouse samples
+        geom_point(
+            data = filter(
+                pca_ggdata, 
+                Location == "ZH"
+            ),
+            color = "black", shape = 21, fill = NA, stroke = .5, size = 3
+        ) +
+        # Axis titles
+        labs(
+            x = pca_x_lab, 
+            y = pca_y_lab
+        ) +
+        theme_bw() +
+        theme(legend.position = "none")
+
+}
+
+# a. Single-cultivar samples
+pca_sc_gg <- pca_plot_multiple(
+    rbind(allele_frequency_t_dapc_gh, allele_frequency_t_dapc_sc), 
+    point_colors = col_map,
+    invert_x = T
+)
+
+pca_sc_gg
+
+# ggplotly(pca_sc_gg)
+
+ggsave(
+    filename = "../02_Results/08_pca_gh_sc_12.pdf", 
+    plot = pca_sc_gg, 
+    width = 10, height = 6
+)
+
+
+# b. All samples
+pca_all_gg <- pca_plot_multiple(
+    allele_frequency_t_dapc, 
+    point_colors = setNames(c(cultivar_colors$color, rep("grey40", 3)), c(cultivar_colors$Cultivar, "Rep50", "Art50", "Alg50")),
+    invert_x = T
+)
+
+# pca_all_gg
+
+# ggplotly(pca_all_gg)
+
+# ggsave(
+#     filename = "../02_Results/08_pca_gh_all_12.pdf", 
+#     plot = pca_all_gg, 
+#     width = 10, height = 6
+# )
+```

@@ -1,0 +1,447 @@
+## Data preparation
+
+Download data using `screen v4.09.00` and check integrity using `md5sum v8.32`:
+
+```{bash}
+#| eval: false
+#| echo: true
+
+# Screen session
+screen -S dwnld
+
+# File download
+wget -i ./FileLinks.csv
+
+# Integrity check
+md5sum -c MD5.txt > integrity_check.txt
+```
+
+Analyse structure of compressed folders and extract relevant files using `tar v1.34`, `dos2unix v7.4.2`, and `parallel v20210822`:
+
+```{bash}
+#| eval: false
+#| echo: true
+
+# File structure
+for file in *.tar; do
+  echo "Contents of $file:" >> tar_contents.txt
+  tar -tvf "$file" >> tar_contents.txt
+  echo "" >> tar_contents.txt
+done
+# Relevant files have suffix 1.fq.gz and 2.fq.gz
+
+# File conversion
+dos2unix submit.extract_reads.slurm.sh
+
+# Extract relevant files
+sbatch < submit.extract_reads.slurm.sh
+```
+
+## Demultiplex
+
+Create ten folders (i.e., one per sublibrary) for the demultiplexed reads and a log folder for the log files. Demultiplex using `process_radtags` from `stacks v2.68` in a `conda v25.3.1` environment. Summarise deumultiplexing using `parallel` and `stacks-dist-extract` from `stacks`:
+
+```{bash}
+#| eval: false
+#| echo: true
+
+# Conda environment
+conda create -n demultiplex
+conda activate demultiplex
+conda cdinstall bioconda::stacks
+
+# Convert files and demultiplex
+dos2unix submit.process_radtags.slurm.sh
+dos2unix samples.txt
+
+sbatch < submit.process_radtags.slurm.sh
+
+# Summarise demultiplexing per sublibrary
+parallel 'stacks-dist-extract /cluster/scratch/dkaech/ddRAD/01_Data/03_demultiplex/{}/process_radtags.log total_raw_read_counts > /cluster/scratch/dkaech/ddRAD/01_Data/03_demultiplex/logs_summary/{}_dplex_summary.txt' ::: Kaech_{1..5}{a,b}
+
+# Summarise demultiplexing per sample
+parallel 'stacks-dist-extract /cluster/scratch/dkaech/ddRAD/01_Data/03_demultiplex/{}/process_radtags.log per_barcode_raw_read_counts > /cluster/scratch/dkaech/ddRAD/01_Data/03_demultiplex/logs_sample/{}_dplex_sample.txt' ::: Kaech_{1..5}{a,b}
+```
+
+### Summary
+
+After demultiplexing, similar amounts and a high percentage of reads were retained across sublibraries (@fig-dplex) and samples (@fig-dplex-sample).
+
+```{r}
+#| eval: true
+
+# List file names
+data_dplex_filenames <- list.files(path = "../01_Data/01_varcall/01_demultiplex/",
+                               pattern = "dplex_summary.txt",
+                               full.names = TRUE)
+# Read files
+data_dplex_files <- map(data_dplex_filenames,
+                        read.table, sep = "\t", row.names = NULL, 
+                        header = FALSE, fill = NA, col.names = c("Name", "Count", "Percent"))
+
+# Add column containing sublibrary name based on file name and bind rows
+data_dplex <- map2(data_dplex_files, data_dplex_filenames, ~
+  mutate(.x,
+         Sublibrary = str_extract(
+           # Split string by /, return matrix (simplify), use last element (which contains the sublibrary name)
+           rev(c(str_split(.y, "/", simplify = TRUE)))[1],
+           # Use first two elements separated by _
+           "^[^_]+_[^_]+"
+           )
+         )
+  ) |> 
+  bind_rows() |> 
+  # Mutate percent column
+  mutate(Percent = str_remove(Percent, "%") |> 
+           as.numeric())
+```
+
+```{r}
+#| label: fig-dplex
+#| fig-cap: "Read counts per sublibrary after demultiplexing raw reads"
+#| fig-cap-location: bottom
+
+
+dplex_gg <- data_dplex |>
+  # Total sequences = Retained reads + RAD Cutsite Not Found + Low Quality + Barcode Not Found
+  # Keep only relevant read categories
+  filter(!Name %in% c("Total Sequences", "Properly Paired")) |> 
+  ggplot(aes(x = Sublibrary, y = Count, fill = Name)) +
+  geom_col() +
+  labs(fill = "Read category") +
+  theme_bw() +
+  theme(text = element_text(color = "black"),
+        axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1))
+  
+ggplotly(dplex_gg)
+
+# ggsave(filename = "02_Results/02_dplex_summary_sublibrary.pdf",
+#        plot = dplex_gg, width = 10, height = 6)
+```
+
+```{r}
+
+# List file names
+data_dplex_filenames_sample <- list.files(path = "../01_Data/01_varcall/01_demultiplex/",
+                                          pattern = "dplex_sample.txt",
+                                          full.names = TRUE)
+# Read files
+data_dplex_files_sample <- map(data_dplex_filenames_sample,
+                               read.table, sep = "\t", row.names = NULL, header = TRUE)
+
+# Process files and convert to long format
+data_dplex_sample <- map2(data_dplex_files_sample, data_dplex_filenames_sample, ~
+  mutate(.x,
+         Sublibrary = str_extract(
+           # Split string by /, return matrix (simplify), use last element (which contains the sublibrary name)
+           rev(c(str_split(.y, "/", simplify = TRUE)))[1],
+           # Use first two elements separated by _
+           "^[^_]+_[^_]+"
+           )
+         )
+  ) |> 
+  bind_rows() |> 
+  # Define all columns as character (same column format needed for long format conversion)
+  mutate(across(everything(), as.character)) |> 
+  # Change names of control samples to unique names by appending number
+  group_by(Filename) |> 
+  mutate(Sample = case_when(
+    n() > 1 ~ paste(Filename, row_number(), sep = "_"),
+    TRUE ~ Filename
+    )) |> 
+  ungroup() |> 
+  select(-Filename) |> 
+  # Convert to long format
+  pivot_longer(cols = Total:Pct.Total.Reads) |> 
+  # Mutate name and value column
+  mutate(name = str_replace_all(name, "\\.", "_"),
+         value = str_remove(value, "%") |> 
+           as.numeric())
+
+```
+
+```{r}
+#| label: fig-dplex-sample
+#| fig-cap: "Read counts per sample after demultiplexing raw reads"
+#| fig-cap-location: bottom
+#| fig-width: 40
+#| fig-height: 10
+
+dplex_sample_gg <- data_dplex_sample |>
+  # Total = RAD_Cutsite_Not_Found	+ Low_Quality +	Retained_Reads
+  # Keep only relevant read categories
+  filter(name %in% c("RAD_Cutsite_Not_Found", "Low_Quality", "Retained_Reads")) |> 
+  ggplot(aes(x = Sample, y = value, fill = name)) +
+  geom_col() +
+  labs(fill = "Read category", y = "Count") +
+  scale_x_discrete(guide = guide_axis(angle = 90)) +
+  facet_wrap(~Sublibrary, scales = "free_x", nrow = 2) +
+  theme_bw() +
+  theme(text = element_text(color = "black"),
+        axis.text.x = element_text(angle = 90, hjust = 1),
+        strip.text = element_text(size = 16, face = "bold"),
+        legend.position = "bottom")
+
+dplex_sample_gg
+
+# ggsave(filename = "../02_Results/02_dplex_summary_sample.pdf",
+#        plot = dplex_sample_gg, width = 40, height = 10)
+```
+
+```{r}
+# Summary metrics of demultiplexing
+
+# Total number of retained reads
+# summary_dplex_retreads_tot <- data_dplex_sample |> 
+#   filter(name == "Retained_Reads") |> 
+#   pull(value) |> 
+#   sum()
+
+# Properly paired reads
+# Total
+# summary_dplex_pairreads_tot <- data_dplex_sample |> 
+#   filter(name == "Properly_Paired") |> 
+#   pull(value) |> 
+#   sum()
+# Mean percentage
+# summary_dplex_pairreads_perc <- data_dplex_sample |> 
+#   filter(name == "Pct_Properly_Paired") |> 
+#   pull(value) |> 
+#   mean()
+
+# Print summary of demultiplexing
+# cat(
+#   "Total number of retained reads:", summary_dplex_retreads_tot,
+#   "\nTotal number of properly paired reads:", summary_dplex_pairreads_tot*2,
+#   "\nMean percentage of properly paired reads:", summary_dplex_pairreads_perc
+# )
+```
+
+## Adapter trimming and mapping
+
+Install `HTStream v1.4.1`, `Bowtie2 v2.5.4`, and `samtools v1.22.1` in a new conda environment:
+
+```{bash}
+#| eval: false
+#| echo: true
+
+conda create -n mapping
+conda activate mapping
+conda install bioconda::htstream
+conda install bioconda::bowtie2
+conda install bioconda::samtools
+```
+
+Trim adapters using `hts_AdapterTrimmer` and `hts_LengthFilter` from `HTStream`:
+
+```{bash}
+#| eval: false
+#| echo: true
+
+# Change directory
+cd /cluster/scratch/dkaech/ddRAD/02_Results/01_mapped_reads/
+
+# Generate txt file with path of all files relevant for further processing (only R1)
+find /cluster/scratch/dkaech/ddRAD/01_Data/03_demultiplex/ -name "20*1.fq.gz" ! -name "*rem*" > /cluster/scratch/dkaech/ddRAD/02_Results/01_mapped_reads/dplex_samples.txt
+
+# Convert script and trim adapters
+dos2unix submit.adaptor.slurm.sh
+
+sbatch < submit.adaptor.slurm.sh
+```
+
+## Mapping
+
+Index reference genome of *Lolium perenne* L. 'Kyuss' for mapping using `bowtie2-build` from `Bowtie2` and for variant calling using `samtools faidx`:
+
+```{bash}
+#| eval: false
+#| echo: true
+
+# Copy reference genome to /cluster/scratch/dkaech/ddRAD/01_Data/
+
+# Index reference genome for mapping
+sbatch -n 1 --cpus-per-task=32 --time=4:00:00 --mem-per-cpu=2G --wrap="bowtie2-build --threads 32 /cluster/scratch/dkaech/ddRAD/01_Data/kyuss.nextdenovo.juicer.fasta /cluster/scratch/dkaech/ddRAD/01_Data/kyuss.nextdenovo.juicer.fasta"
+
+# Create fasta index for later variant calling
+samtools faidx /cluster/scratch/dkaech/ddRAD/01_Data/kyuss.nextdenovo.juicer.fasta
+```
+
+Map reads using `Bowtie2` and sort BAM files using `samtools sort`. :
+
+```{bash}
+#| eval: false
+#| echo: true
+
+# Generate txt file with all files relevant for further processing (only R1); order by decreasing size (to optimise parallelisation on cluster)
+# Order by adapter trimming output
+grep -m 1 basepairs_out *log | awk -F': *"basepairs_out": *' '{print $1, $2}' | sort -k2,2nr > /cluster/scratch/dkaech/ddRAD/02_Results/02_mapped_reads_bowtie/sorted_basepairs.txt
+
+awk '{split($1,a,"_"); print "/cluster/scratch/dkaech/ddRAD/02_Results/01_mapped_reads/" a[1]"_"a[2]"/"a[3]"_"a[4]"_"a[5]"_clean_R1.fastq.gz"}' sorted_basepairs.txt > mapping_sorted.txt
+
+# Convert script and map
+dos2unix submit.mapping_bowtie2.slurm.sh
+
+sbatch < submit.mapping_bowtie2.slurm.sh
+```
+
+Extract BAM headers using `samtools view` and check BAM files using `samtools flagstat` and `samtools coverage`:
+
+```{bash}
+#| eval: false
+#| echo: true
+
+# Generate list of bam files
+find /cluster/scratch/dkaech/ddRAD/02_Results/02_mapped_reads_bowtie/ -name "*.bam" > bam_list.txt
+
+# Extract bam headers
+# Convert and submit script
+dos2unix submit.bamheaders.slurm.sh
+
+sbatch < submit.bamheaders.slurm.sh
+
+# Flagstat
+# Convert and submit script
+dos2unix submit.flagstat.slurm.sh
+
+sbatch < submit.flagstat.slurm.sh
+
+# Merge flagstat files
+cat flagstat_tmp/*.txt > flagstat_summary.txt
+
+# Coverage
+# Convert and submit script
+dos2unix submit.coverage.slurm.sh
+
+sbatch < submit.coverage.slurm.sh
+
+# Merge coverage files
+cat coverage_tmp/*.txt > coverage_summary.txt
+```
+
+```{r}
+# Metrics to extract from flagstat_summary file:
+# - total number of primarly mapped reads
+# - percentage of primarly mapped reads across all samples
+# - total number of properly paired mapped reads
+# - percentage of properly paired reads across all samples
+
+# data_flagstat_raw <- readLines("../01_Data/02_mapping/flagstat_summary.txt")
+
+# Number of primarly mapped reads
+# summary_mapping_mapped_sum <- data_flagstat_raw[str_detect(data_flagstat_raw, "primary mapped")] |> 
+#   # Extract number
+#   str_extract("^\\d*(?=\\s)") |> 
+#   as.numeric() |> 
+#   sum()
+
+# Percentage of primarly mapped reads
+# summary_mapping_mapped_perc <- data_flagstat_raw[str_detect(data_flagstat_raw, "primary mapped")] |> 
+#   # Extract percentage
+#   str_extract("\\d*\\.\\d*(?=%)") |> 
+#   as.numeric() |> 
+#   mean()
+
+# Number of properly paired reads
+# summary_mapping_paired_sum <- data_flagstat_raw[str_detect(data_flagstat_raw, "properly paired")] |> 
+#   # Extract number
+#   str_extract("^\\d*(?=\\s)") |> 
+#   as.numeric() |> 
+#   sum()
+
+# Percentage of properly paired reads
+# summary_mapping_paired_perc <- data_flagstat_raw[str_detect(data_flagstat_raw, "properly paired")] |> 
+#   # Extract percentage
+#   str_extract("\\d*\\.\\d*(?=%)") |> 
+#   as.numeric() |> 
+#   mean()
+
+# cat(
+#   "Total number of primarly mapped reads:", summary_mapping_mapped_sum,
+#   "\nPercentage of primarly mapped reads:", summary_mapping_mapped_perc,
+#   "\nTotal number of properly paired reads:", summary_mapping_paired_sum,
+#   "\nPercentage of properly paired reads:", summary_mapping_paired_perc
+# )
+
+# Metrics to extract from covearge_summary file:
+# - percentage of reference sequence covered by sequencing data across all samples
+
+# For the summary over all samples, the sample names are not needed
+# Therefore, using read.table, which does not keep the sample name lines, is 
+# enough and sign. simpler than using readLines and converting sample names from these lines
+# data_coverage_raw <- read.table("../01_Data/02_mapping/coverage_summary.txt")
+
+# colnames(data_coverage_raw) <- c("rname", "startpos", "endpos", "numreads", "covbases", "coverage", "meandepth", "meanbaseq", "meanmapq")
+
+# Compute coverage
+# summary_mapping_cov_perc <- sum(data_coverage_raw$covbases) / sum(data_coverage_raw$endpos) * 100
+
+# cat("Percentage of reference sequence covered by sequencing data:", summary_mapping_cov_perc)
+```
+
+## Variant calling
+
+Call variants using `bcftools mpileup` and `bcftools call` from `bcftools v1.22` by genomic region (i.e., per chromosome and unplaced sequence) to optimise computation time through job parallelisation:
+
+```{bash}
+#| eval: false
+#| echo: true
+
+# Install bcftools into active conda environment "mapping"
+conda install bioconda::bcftools
+
+# By region: runs 1 job/region to speed up process -> extract regions from fai-index
+cut -f1 /cluster/scratch/dkaech/ddRAD/01_Data/kyuss.nextdenovo.juicer.fasta.fai > /cluster/scratch/dkaech/ddRAD/02_Results/03_variant_calling/var_call_regions.txt
+
+# Change directory
+cd /cluster/scratch/dkaech/ddRAD/02_Results/03_variant_calling
+
+# Convert and submit script
+dos2unix submit.variant_calling.slurm.sh
+
+sbatch < submit.variant_calling.slurm.sh
+```
+
+Index BCF files using `bcftools index` to accelerate concatenation of all regions using `bcftools concat`. Filter calls using `bcftools filter` and `bcftools view`:
+
+```{bash}
+#| eval: false
+#| echo: true
+
+# Convert and submit script
+dos2unix submit.bcf_combine_filter.slurm.sh
+
+sbatch < submit.bcf_combine_filter.slurm.sh
+```
+
+Extract allele counts and allele frequencies using `bcftools query`:
+
+```{bash}
+#| eval: false
+#| echo: true
+
+# Uncomment following line depending on computational resources
+# screen -S bcftools
+
+# Extract allele counts and include header, chromosome, position, reference and alternative allele
+bcftools query -H -f '%CHROM\t%POS\t%REF\t%ALT[\t%AD]\n' ddRAD_var_call_all_filtered_dp20.vcf.gz | gzip -9 > ddRAD_allele_counts.txt.gz
+
+# Extract allele frequencies
+bcftools query -H -f '%CHROM\t%POS\t%REF\t%ALT[\t%VAF]\n' ddRAD_var_call_all_filtered_dp20.vcf.gz | gzip -9 > ddRAD_allele_frequency.txt.gz
+```
+
+Convert allele counts to BayPass format (counts of alternative and reference allele) and extract SNP information
+```{bash}
+#| eval: false
+#| echo: true
+
+# Run script
+sh submit.AD_to_BayPass.sh ddRAD_var_call_all_filtered_dp20.vcf.gz
+
+# Save SNP info
+bcftools query -f '%CHROM\t%POS\t%REF\t%ALT\n' ddRAD_var_call_all_filtered_dp20.vcf.gz > snp_info.txt
+```
+
+
+
+

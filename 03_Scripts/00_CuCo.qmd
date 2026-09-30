@@ -1,0 +1,71 @@
+---
+title: "Manuscript Cultivar Composition under different Managements - dissertation version"
+author: "Damian Käch"
+date-modified: last-modified
+format: 
+  html:
+    self-contained: true
+    toc: true
+    toc-depth: 3
+    toc-expand: true
+number-sections: true
+execute: 
+  echo: false
+  warning: false
+  fig-format: svg # render figures as svg to prevent rasterisation of images when html printed as pdf in browser
+---
+
+
+```{r}
+#| message: false
+#| output: false
+#| eval: true
+
+
+# Depending on the GUI, the working directory when sourcing and rendering is not the same:
+# RStudio: Rendering and manual sourcing are at root directory
+# Positron: Rendering is at directory where main qmd file is, manual sourcing is at root directory
+# The following line sets working directory in script folder to guarantee the usage of the script in RStudio and Positron
+# IMPORTANT: When rendering, the following line (i.e., setwd(...)) needs to be commented!
+# setwd("./03_Scripts/")
+
+source("01_Init.R", encoding = "UTF-8")
+
+conflicts_prefer(dplyr::filter)
+```
+
+# Raw read processing and variant calling
+
+{{< include 02_varcall.qmd >}}
+
+# Data preparation
+
+{{< include 03_data_prep.qmd >}}
+
+# Data analysis
+
+## Fst
+
+{{< include 04_fst.qmd >}}
+
+## PERMANOVA
+
+{{< include 05_permanova.qmd >}}
+
+## DAPC
+
+{{< include 06_dapc.qmd >}}
+
+## ADMIXTURE
+
+{{< include 07_admixture.qmd >}}
+
+## PCA
+
+{{< include 08_pca.qmd >}}
+
+## Combined figures
+
+{{< include 09_combined.qmd >}}
+
+

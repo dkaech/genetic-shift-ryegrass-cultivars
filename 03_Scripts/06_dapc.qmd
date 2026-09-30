@@ -1,0 +1,737 @@
+
+```{r}
+# No NAs allowed in DAPC (and neither for PCA)
+# Impute with mean
+allele_frequency_t_nona <- allele_frequency_t |> 
+    apply(2, function(x){
+        x[is.na(x)] <- mean(x, na.rm = T)
+        x
+    })
+
+# Join allele frequency and unique id
+allele_frequency_t_dapc <- allele_frequency_t_nona |> 
+    as.data.frame() |> 
+    mutate(Sample = rownames(allele_frequency_t)) |> 
+    left_join(unique_id, by = "Sample")
+rownames(allele_frequency_t_dapc) <- pooldata_raw@poolnames
+
+# Set groups of samples:
+# 1. Greenhouse (gh) samples: 6 Cultivars * 3 Replicates - 2 samples filtered = 16
+allele_frequency_t_dapc_gh <- allele_frequency_t_dapc |> 
+    filter(is.na(Management))
+
+# 2. Single-cultivar (sc) plots
+# a. All: 3 Managements * 6 Cultivars * 3 Replicates * 2 Locations * 3 Years - 13 samples filtered = 311 samples
+allele_frequency_t_dapc_sc <- allele_frequency_t_dapc |> 
+    filter(!is.na(Management), !str_detect(Cultivar, "_"))
+# b. Regular cutting: 6 Cultivars * 3 Replicates * 2 Locations * 3 Years - 3 samples filtered = 105 samples
+allele_frequency_t_dapc_sc_c <- allele_frequency_t_dapc |> 
+    filter(Management == "C", !str_detect(Cultivar, "_"))
+# c. Grazing: 6 Cultivars * 3 Replicates * 2 Locations * 3 Years - 5 samples filtered = 103 samples
+allele_frequency_t_dapc_sc_g <- allele_frequency_t_dapc |> 
+    filter(Management == "G", !str_detect(Cultivar, "_"))
+# d. Simulated grazing: 6 Cultivars * 3 Replicates * 2 Locations * 3 Years - 5 samples filtered = 103 samples
+allele_frequency_t_dapc_sc_gs <- allele_frequency_t_dapc |> 
+    filter(Management == "GS", !str_detect(Cultivar, "_"))
+
+# 3. Mixture (mx) plots
+# a. All: 2 Managements * 3 Mixtures * 3 Replicates * 2 Locations * 3 Years - 1 sample filtered = 107 samples
+allele_frequency_t_dapc_mx <- allele_frequency_t_dapc |> 
+    filter(!is.na(Management), str_detect(Cultivar, "_"))
+# b. Regular cutting: 3 Mixtures * 3 Replicates * 2 Locations * 3 Years = 54 samples
+allele_frequency_t_dapc_mx_c <- allele_frequency_t_dapc |> 
+    filter(Management == "C", str_detect(Cultivar, "_"))
+# c. Grazing: 3 Mixtures * 3 Replicates * 2 Locations * 3 Years - 1 sample filtered = 53 samples
+allele_frequency_t_dapc_mx_g <- allele_frequency_t_dapc |> 
+    filter(Management == "G", str_detect(Cultivar, "_"))
+```
+
+### Version 1
+
+DAPC of all single-cultivar samples showed clear separation of cultivars (@fig-dapc_v1).
+
+```{r}
+#| eval: false
+
+# In this cell, code is not run to reduce rendering time
+
+# Version 1: DAPC of 1. and 2.a to check how close single-cultivar field samples are to greenhouse samples
+
+# Reproducibility
+set.seed(11)
+
+# DAPC
+system.time(
+    dapc_v1 <- xvalDapc(
+        # Only keep numerical variables (base::Filter is sign. faster than dplyr::select or dplyr::select_if)
+        Filter(is.numeric, rbind(allele_frequency_t_dapc_gh, allele_frequency_t_dapc_sc)),
+        grp = rbind(allele_frequency_t_dapc_gh, allele_frequency_t_dapc_sc)$Cultivar,
+        training.set = .9,
+        result = "groupMean",
+        n.pca = NULL,
+        n.pca.max = 30, # nrow is unnecessarily much
+        n.rep = 30,
+        xval.plot = T
+    )
+)
+#    user  system elapsed 
+# 505.254   0.926 280.840
+
+save(dapc_v1, file = "../02_Results/06_dapc_v1.RData")
+```
+
+```{r}
+#| label: fig-dapc_v1
+#| fig-cap: "Discriminant analysis of principal components based on six perennial ryegrass cultivars: Arara (Ara), Araias (Ari), Repentinia (Rep), Arcturus (Arc), Artonis (Art), Algira (Alg). Cultivars not grown in field experiment(i.e., in greenhouse experiment) are marked with black circles."
+#| fig-cap-location: bottom
+
+load("../02_Results/06_dapc_v1.RData")
+
+# Group centroids
+dapc_v1_cent <- dapc_v1$DAPC$grp.coord |> 
+    data.frame() |> 
+    rename_with(~ paste0(.x, "c")) |> 
+    rownames_to_column("Group")
+
+# Sample coordinates
+dapc_v1_df <- dapc_v1$DAPC$ind.coord |> 
+    data.frame() |> 
+    mutate(Group = dapc_v1$DAPC$grp) |> 
+    rownames_to_column("Sample") |> 
+    # Distance to group centroid per sample
+    left_join(dapc_v1_cent, by = "Group") |> 
+    mutate(
+        dist_12 = sqrt((LD1 - LD1c)^2 + (LD2 - LD2c)^2),
+        dist_13 = sqrt((LD1 - LD1c)^2 + (LD3 - LD3c)^2),
+        dist_23 = sqrt((LD2 - LD2c)^2 + (LD3 - LD3c)^2),
+        # Mark outliers overall
+        is_outlier_12 = dist_12 > quantile(dist_12, .98),
+        is_outlier_13 = dist_13 > quantile(dist_13, .98),
+        is_outlier_23 = dist_23 > quantile(dist_23, .98),
+        # Mark greenhouse samples
+        is_gh = case_when(
+            str_detect(Sample, "2025") ~ TRUE,
+            TRUE ~ FALSE
+        )
+    )
+
+# Plot axis titles
+dapc_v1_var_explained <- dapc_v1$DAPC$eig / sum(dapc_v1$DAPC$eig)
+dapc_ld_label <- function(df, i) {
+    paste0("LD", i, " (", round(100 * df[i], 1), "%)")
+}
+
+# Plot
+# If 'show_outliers = TRUE' used: x must be smaller than y, i.e., LD2 vs 1 doesn't work!
+dapc_v1_gg <- function(x = "LD1", y = "LD2", show_outliers = FALSE, highlight_gh = FALSE){
+
+    ggplot(dapc_v1_df, aes(x = .data[[x]], y = .data[[y]])) +
+    # Samples
+    geom_point(aes(color = Group), size = 3, alpha = .4) +
+    scale_color_viridis_d(option = "D") +
+    # Outlier labels
+    {if (show_outliers) geom_text_repel(
+        data = filter(
+            dapc_v1_df, 
+            .data[[paste0("is_outlier_", str_extract(x, "\\d"), str_extract(y, "\\d"))]]
+        ),
+        aes(label = Sample, color = Group),
+        size = 4,
+        box.padding = 0.6
+    )} +
+    # Group labels
+    geom_text_repel(
+        data = dapc_v1_cent,
+        aes(x = .data[[paste0(x, "c")]], y = .data[[paste0(y, "c")]], label = Group),
+        fontface = "bold",
+        size = 5,
+        color = "black",
+        box.padding = 1,
+        min.segment.length = Inf
+    ) +
+    # Highlight greenhouse samples
+    {if (highlight_gh) geom_point(
+        data = filter(
+            dapc_v1_df, 
+            .data[["is_gh"]]
+        ),
+        color = "black", shape = 21, fill = NA, stroke = .5, size = 3
+    )} +
+    # Axis titles
+    labs(
+        x = str_extract(x, "\\d") |> 
+            as.integer() |> 
+            dapc_ld_label(df = dapc_v1_var_explained), 
+        y = str_extract(y, "\\d") |> 
+            as.integer() |> 
+            dapc_ld_label(df = dapc_v1_var_explained)
+    ) +
+    theme_bw() +
+    theme(legend.position = "none")
+}
+
+# LD 1 vs. 2 with highlighting greenhouse samples
+(dapc_v1_gg_12 <- dapc_v1_gg(highlight_gh = T))
+
+# ggsave(
+#     filename = "../02_Results/06_dapc_gh_sc_12.pdf", 
+#     plot = dapc_v1_gg_12, 
+#     width = 10, height = 6
+# )
+
+# LD 1 vs. 2, 3 vs. 2, 1 vs. 3 with highlighting greenhouse samples
+# dapc_v1_gg_combined <- dapc_v1_gg(highlight_gh = T) + 
+#     dapc_v1_gg(x = "LD3", y = "LD2", highlight_gh = T) + 
+#     dapc_v1_gg(y = "LD3", highlight_gh = T) + 
+#     plot_layout(nrow = 2)
+
+# ggsave(
+#     filename = "../02_Results/06_dapc_gh_sc_123.pdf", 
+#     plot = dapc_v1_gg_combined, 
+#     width = 10, height = 6
+# )
+
+# LD 1 vs. 2, 3 vs. 2, 1 vs. 3 with outlier labels
+# dapc_v1_gg_combined_ol <- dapc_v1_gg(show_outliers = T) + 
+#     dapc_v1_gg(x = "LD2", y = "LD3", show_outliers = T) + 
+#     dapc_v1_gg(y = "LD3", show_outliers = T) + 
+#     plot_layout(nrow = 2)
+
+# ggsave(
+#     filename = "../02_Results/06_dapc_gh_sc_123_outliers.pdf", 
+#     plot = dapc_v1_gg_combined_ol, 
+#     width = 10, height = 6
+# )
+```
+
+### Version 2
+
+DAPC of all single-cultivar samples showed clear separation of cultivars, whereas managements did not differ (@fig-dapc_v2).
+
+```{r}
+#| eval: false
+
+# In this cell, code is not run to reduce rendering time
+
+# Version 2: DAPC of 1. and 2.a to check how close managements and cultivars are
+
+# Reproducibility
+set.seed(11)
+
+# DAPC
+system.time(
+    dapc_v2 <- xvalDapc(
+        # Only keep numerical variables (base::Filter is sign. faster than dplyr::select or dplyr::select_if)
+        Filter(is.numeric, rbind(allele_frequency_t_dapc_gh, allele_frequency_t_dapc_sc)),
+        grp = rbind(allele_frequency_t_dapc_gh, allele_frequency_t_dapc_sc) |> 
+            mutate(
+                Management = case_when(
+                    is.na(Management) ~ "GH",
+                    TRUE ~ Management
+                ),
+                Group = paste0(Management, "_", Cultivar)
+            ) |> 
+            pull(Group),
+        training.set = .9,
+        result = "groupMean",
+        n.pca = NULL,
+        n.pca.max = 30, # nrow is unnecessarily much
+        n.rep = 30,
+        xval.plot = T
+    )
+)
+#    user  system elapsed 
+# 588.925   1.911 352.014
+
+save(dapc_v2, file = "../02_Results/06_dapc_v2.RData")
+
+```
+
+```{r}
+#| label: fig-dapc_v2
+#| fig-cap: "Discriminant analysis of principal components based on six perennial ryegrass cultivars: Arara (Ara), Araias (Ari), Repentinia (Rep), Arcturus (Arc), Artonis (Art), Algira (Alg). Cultivars were grown in a greenhouse (GH) and field experiment. For the latter, plots were managed under regular cutting (C), grazing (G), and simulated grazing (GS)."
+#| fig-cap-location: bottom
+
+load("../02_Results/06_dapc_v2.RData")
+
+# Group centroids
+dapc_v2_cent <- dapc_v2$DAPC$grp.coord |>
+    data.frame() |>
+    rename_with(~ paste0(.x, "c")) |>
+    rownames_to_column("Group")
+
+# Sample coordinates
+dapc_v2_df <- dapc_v2$DAPC$ind.coord |>
+    data.frame() |>
+    mutate(
+        Group = dapc_v2$DAPC$grp,
+        # Extract Cultivar & Management back out of Group
+        Management = str_extract(Group, "^[^_]+"),
+        Cultivar   = str_extract(Group, "[^_]+$") 
+    ) |>
+    rownames_to_column("Sample") |>
+    # Distances to centroids
+    left_join(dapc_v2_cent, by = "Group")
+
+# Plot axis titles
+dapc_v2_var_explained <- dapc_v2$DAPC$eig / sum(dapc_v2$DAPC$eig)
+
+# Plot function
+dapc_v2_gg <- function(x = "LD1", y = "LD2", centroid_labels = FALSE){
+
+    ggplot(dapc_v2_df, aes(x = .data[[x]], y = .data[[y]])) +
+    # Samples
+    geom_point(aes(color = Cultivar, shape = Management), size = 3, alpha = .4) +
+    scale_color_viridis_d(option = "D") +
+    # Centroid labels
+    {if (centroid_labels)
+        geom_text_repel(
+            data = dapc_v2_cent,
+            aes(x = .data[[paste0(x, "c")]], 
+                y = .data[[paste0(y, "c")]], 
+            label = Group),
+            fontface = "bold",
+            size = 5,
+            color = "black",
+            box.padding = 1, max.overlaps = Inf
+        )
+    } +
+    # Axis titles
+    labs(
+        x = str_extract(x, "\\d") |> 
+            as.integer() |> 
+            dapc_ld_label(df = dapc_v2_var_explained), 
+        y = str_extract(y, "\\d") |> 
+            as.integer() |> 
+            dapc_ld_label(df = dapc_v2_var_explained)
+    ) +
+    theme_bw() +
+    theme(
+        legend.position = "right",
+        legend.box = "vertical"
+    )
+}
+
+(dapc_v2_gg_12 <- dapc_v2_gg(centroid_labels = T))
+
+# ggsave(
+#     filename = "../02_Results/06_dapc_gh_sc_man_12.pdf", 
+#     plot = dapc_v2_gg_12, 
+#     width = 10, height = 6
+# )
+
+# LD 1 vs. 2, 3 vs. 2, 1 vs. 3
+# dapc_v2_gg_combined <- dapc_v2_gg() + 
+#     dapc_v2_gg(x = "LD3", y = "LD2") + 
+#     dapc_v2_gg(y = "LD3") + 
+#     plot_layout(nrow = 2, guides = "collect")
+
+# ggsave(
+#     filename = "../02_Results/06_dapc_gh_sc_man_123.pdf", 
+#     plot = dapc_v2_gg_combined, 
+#     width = 10, height = 6
+# )
+
+```
+
+### Version 3
+
+DAPC of all single-cultivar samples showed no separation between managements (@fig-dapc_v3). Furthermore, the proportion of successful prediction during the cross-validation of the DAPC was low.
+
+```{r}
+#| eval: false
+
+# In this cell, code is not run to reduce rendering time
+
+# Version 3: DAPC of 1. and 2.a to check how close managements are
+
+# Reproducibility
+set.seed(11)
+
+# DAPC
+system.time(
+    dapc_v3 <- xvalDapc(
+        # Only keep numerical variables (base::Filter is sign. faster than dplyr::select or dplyr::select_if)
+        Filter(is.numeric, rbind(allele_frequency_t_dapc_gh, allele_frequency_t_dapc_sc)),
+        grp = rbind(allele_frequency_t_dapc_gh, allele_frequency_t_dapc_sc) |> 
+            mutate(
+                Management = case_when(
+                    is.na(Management) ~ "GH",
+                    TRUE ~ Management
+                )
+            ) |> 
+            pull(Management),
+        training.set = .9,
+        result = "groupMean",
+        n.pca = NULL,
+        n.pca.max = 30, # nrow is unnecessarily much
+        n.rep = 30,
+        xval.plot = T
+    )
+)
+#    user  system elapsed 
+# 670.919   3.385 272.730
+
+save(dapc_v3, file = "../02_Results/06_dapc_v3.RData")
+
+```
+
+```{r}
+#| label: fig-dapc_v3
+#| fig-cap: "Discriminant analysis of principal components based on six perennial ryegrass cultivars grown in a greenhouse (GH) and field experiment. For the latter, plots were managed under regular cutting (C), grazing (G), and simulated grazing (GS)."
+#| fig-cap-location: bottom
+
+load("../02_Results/06_dapc_v3.RData")
+
+# Group centroids
+dapc_v3_cent <- dapc_v3$DAPC$grp.coord |> 
+    data.frame() |> 
+    rename_with(~ paste0(.x, "c")) |> 
+    rownames_to_column("Group")
+
+# Sample coordinates
+dapc_v3_df <- dapc_v3$DAPC$ind.coord |> 
+    data.frame() |> 
+    mutate(Group = dapc_v3$DAPC$grp) |> 
+    rownames_to_column("Sample") |> 
+    # Distance to group centroid per sample
+    left_join(dapc_v3_cent, by = "Group") |> 
+    mutate(
+        dist_12 = sqrt((LD1 - LD1c)^2 + (LD2 - LD2c)^2),
+        dist_13 = sqrt((LD1 - LD1c)^2 + (LD3 - LD3c)^2),
+        dist_23 = sqrt((LD2 - LD2c)^2 + (LD3 - LD3c)^2),
+        # Mark outliers overall
+        is_outlier_12 = dist_12 > quantile(dist_12, .95),
+        is_outlier_13 = dist_13 > quantile(dist_13, .95),
+        is_outlier_23 = dist_23 > quantile(dist_23, .95)
+    )
+
+# Plot axis titles
+dapc_v3_var_explained <- dapc_v3$DAPC$eig / sum(dapc_v3$DAPC$eig)
+
+# Plot
+dapc_v3_gg <- function(x = "LD1", y = "LD2", show_outliers = FALSE){
+
+    ggplot(dapc_v3_df, aes(x = .data[[x]], y = .data[[y]])) +
+    # Samples
+    geom_point(aes(color = Group), size = 3, alpha = .4) +
+    scale_color_viridis_d(option = "D") +
+    # Outlier labels
+    {if (show_outliers) geom_text_repel(
+        data = filter(
+            dapc_v3_df, 
+            .data[[paste0("is_outlier_", str_extract(x, "\\d"), str_extract(y, "\\d"))]]
+        ),
+        aes(label = Sample, color = Group),
+        size = 4,
+        box.padding = 0.6,
+        max.overlaps = Inf
+    )} +
+    # Axis titles
+    labs(
+        x = str_extract(x, "\\d") |> 
+            as.integer() |> 
+            dapc_ld_label(df = dapc_v3_var_explained), 
+        y = str_extract(y, "\\d") |> 
+            as.integer() |> 
+            dapc_ld_label(df = dapc_v3_var_explained)
+    ) +
+    theme_bw()
+}
+
+# LD 1 vs. 2 with highlighting greenhouse samples
+(dapc_v3_gg_12 <- dapc_v3_gg(show_outliers = T))
+
+# ggsave(
+#     filename = "../02_Results/06_dapc_man_12.pdf", 
+#     plot = dapc_v3_gg_12, 
+#     width = 10, height = 6
+# )
+
+# LD 1 vs. 2, 3 vs. 2, 1 vs. 3
+# dapc_v3_gg_combined <- dapc_v3_gg() + 
+#     dapc_v3_gg(x = "LD3", y = "LD2") + 
+#     dapc_v3_gg(y = "LD3") + 
+#     plot_layout(nrow = 2, guides = "collect")
+
+# ggsave(
+#     filename = "../02_Results/06_dapc_man_123.pdf", 
+#     plot = dapc_v3_gg_combined, 
+#     width = 10, height = 6
+# )
+```
+
+### Version 4
+
+
+```{r}
+# Version 4: Train using 1. and 2.a (Version 1), apply separately on 3. b-c
+
+dapc_pred_v4_c <- predict.dapc(
+    dapc_v1$DAPC,
+    newdata = Filter(is.numeric, allele_frequency_t_dapc_mx_c)
+)
+
+dapc_pred_v4_g <- predict.dapc(
+    dapc_v1$DAPC,
+    newdata = Filter(is.numeric, allele_frequency_t_dapc_mx_g)
+)
+```
+
+```{r}
+dapc_v4_prepdf <- function(pred_obj, year_df){
+    pred_obj$ind.scores |> 
+        data.frame() |> 
+        rownames_to_column("Sample") |> 
+        left_join(year_df, by = "Sample")
+}
+
+dapc_pred_v4_c_df <- dapc_v4_prepdf(
+    dapc_pred_v4_c, 
+    select(
+        allele_frequency_t_dapc_mx_c,
+        Sample, Year, Cultivar
+    )) |> 
+    mutate(
+        Cultivar = str_replace(Cultivar, "_", " & ")
+    )
+
+dapc_pred_v4_g_df <- dapc_v4_prepdf(
+    dapc_pred_v4_g,
+    select(
+        allele_frequency_t_dapc_mx_g,
+        Sample, Year, Cultivar
+    )) |> 
+    mutate(
+        Cultivar = str_replace(Cultivar, "_", " & ")
+    )
+
+dapc_pred_gg <- function(
+    train_dapc,
+    pred_df,
+    x = "LD1",
+    y = "LD2",
+    point_color = "grey40",
+    centroid_labels = TRUE,
+    highlight_gh = TRUE
+){
+    # Compute centroids
+    if (centroid_labels) {
+
+        train_cent <- train_dapc$grp.coord |> 
+            data.frame() |> 
+            rownames_to_column("Cultivar") |> 
+            select(Cultivar, !! x, !! y)
+
+        pred_cent <- pred_df |>
+            group_by(Cultivar) |>
+            summarise(
+                !! x := mean(.data[[x]]),
+                !! y := mean(.data[[y]])
+            ) |> 
+            ungroup()
+        
+        all_cent <- bind_rows(
+            train_cent,
+            pred_cent
+        )
+    }
+
+    # Sample coordinates training
+    train_ind <- train_dapc$ind.coord |> 
+        data.frame() |> 
+        rownames_to_column("Sample") |> 
+        mutate(
+            is_gh = case_when(
+                str_detect(Sample, "2025") ~ TRUE,
+                TRUE ~ FALSE
+            ),
+            Group = train_dapc$grp
+        )
+
+    year_mean <- pred_df |> 
+        group_by(Year, Cultivar) |> 
+        summarise(
+            !! x := mean(.data[[x]]),
+            !! y := mean(.data[[y]])
+        ) |> 
+        ungroup()
+
+    # Explained variance for axis titles
+    var_expl <- train_dapc$eig / sum(train_dapc$eig)
+
+    ggplot() +
+        # Samples training
+        geom_point(
+            data = train_ind,
+            aes(
+                x = .data[[x]], 
+                y = .data[[y]],
+                color = Group
+            ), 
+            size = 3, 
+            alpha = .4) +
+        scale_color_viridis_d(option = "D") +
+        # Samples prediction
+        geom_point(
+            data = pred_df, 
+            aes(
+                x = .data[[x]], 
+                y = .data[[y]], 
+                shape = .data[["Year"]]
+            ),
+            size = 3,
+            color = point_color,
+            alpha = .4) +
+        scale_shape_manual(
+            name = "Year",
+            values = c(15,17,18)
+        ) +
+        # Yearly average
+        geom_point(
+            data = year_mean,
+            aes(
+                x = .data[[x]],
+                y = .data[[y]],
+                shape = .data[["Year"]]
+            ),
+            size = 3,
+            color = "black",
+            show.legend = F
+        ) +
+        # Labels
+        {if (centroid_labels)
+            geom_text_repel(
+                data = all_cent,
+                aes(
+                    x = .data[[x]], 
+                    y = .data[[y]], 
+                    label = Cultivar
+                ),
+                fontface = "bold",
+                size = 5,
+                color = "black",
+                min.segment.length = Inf, 
+                nudge_y = -3, 
+                nudge_x = 3
+            )
+        } +
+        # Highlight greenhouse samples
+        {if (highlight_gh)
+            geom_point(
+                data = filter(
+                    train_ind, 
+                    .data[["is_gh"]]
+                ),
+                aes(
+                    x = .data[[x]],
+                    y = .data[[y]]
+                ),
+                color = "black", 
+                shape = 21, 
+                fill = NA, 
+                stroke = .5, 
+                size = 3
+            )
+        } +
+        # Axis titles
+        labs(
+            x = str_extract(x, "\\d") |> 
+                as.integer() |> 
+                dapc_ld_label(df = var_expl), 
+                y = str_extract(y, "\\d") |>
+                    as.integer() |> 
+                    dapc_ld_label(df = var_expl)
+        ) +
+        # Legend settings
+        guides(
+            color = "none",
+            shape = guide_legend(
+                override.aes = list(color = point_color, alpha = 1)
+            )
+        ) +
+        theme_bw() +
+        theme(legend.position = "right")
+}
+```
+
+Mixtures managed under regular cutting were predicted based on DAPC Version 1, which was based on all single-cultivar samples grown in the greenhouse and field experiment (@fig-dapc_v4_c). Mixtures could be separated from the corresponding cultivars.
+
+```{r}
+#| label: fig-dapc_v4_c
+#| fig-cap: "Discriminant analysis of principal components based on six perennial ryegrass cultivars: Arara (Ara), Araias (Ari), Repentinia (Rep), Arcturus (Arc), Artonis (Art), Algira (Alg). Cultivars not grown in field experiment(i.e., in greenhouse experiment) are marked with black circles. Mixtures contained two cultivars and were managed under regular cutting and are shown by year, where black shapes represent the yearly average."
+#| fig-cap-location: bottom
+
+(dapc_v4_gg_c_12 <- dapc_pred_gg(train_dapc = dapc_v1$DAPC, pred_df = dapc_pred_v4_c_df))
+
+# ggsave(
+#     filename = "../02_Results/06_dapc_pred_c_12.pdf", 
+#     plot = dapc_v4_gg_c_12, 
+#     width = 10, height = 6
+# )
+
+# LD 1 vs. 2, 3 vs. 2, 1 vs. 3
+# dapc_v4_gg_c_combined <- dapc_pred_gg(train_dapc = dapc_v1$DAPC, pred_df = dapc_pred_v4_c_df) + 
+#     dapc_pred_gg(train_dapc = dapc_v1$DAPC, pred_df = dapc_pred_v4_c_df, x = "LD3", y = "LD2") +
+#     dapc_pred_gg(train_dapc = dapc_v1$DAPC, pred_df = dapc_pred_v4_c_df, y = "LD3") +
+#     guide_area() +
+#     plot_layout(design = "AB\nCD", guides = "collect")
+
+# ggsave(
+#     filename = "../02_Results/06_dapc_pred_c_123.pdf", 
+#     plot = dapc_v4_gg_c_combined, 
+#     width = 10, height = 6
+# )
+```
+
+Mixtures managed under grazing cows were predicted based on DAPC Version 1, which was based on all single-cultivar samples grown in the greenhouse and field experiment (@fig-dapc_v4_g). Mixtures could be separated from the corresponding cultivars.
+
+```{r}
+#| label: fig-dapc_v4_g
+#| fig-cap: "Discriminant analysis of principal components based on six perennial ryegrass cultivars: Arara (Ara), Araias (Ari), Repentinia (Rep), Arcturus (Arc), Artonis (Art), Algira (Alg). Cultivars not grown in field experiment(i.e., in greenhouse experiment) are marked with black circles. Mixtures contained two cultivars and were managed under grazing cows and are shown by year, where black shapes represent the yearly average."
+#| fig-cap-location: bottom
+
+(dapc_v4_gg_g_12 <- dapc_pred_gg(train_dapc = dapc_v1$DAPC, pred_df = dapc_pred_v4_g_df))
+
+# ggsave(
+#     filename = "../02_Results/06_dapc_pred_g_12.pdf", 
+#     plot = dapc_v4_gg_g_12, 
+#     width = 10, height = 6
+# )
+
+# LD 1 vs. 2, 3 vs. 2, 1 vs. 3
+# dapc_v4_gg_g_combined <- dapc_pred_gg(train_dapc = dapc_v1$DAPC, pred_df = dapc_pred_v4_g_df) + 
+#     dapc_pred_gg(train_dapc = dapc_v1$DAPC, pred_df = dapc_pred_v4_g_df, x = "LD3", y = "LD2") +
+#     dapc_pred_gg(train_dapc = dapc_v1$DAPC, pred_df = dapc_pred_v4_g_df, y = "LD3") +
+#     guide_area() +
+#     plot_layout(design = "AB\nCD", guides = "collect")
+
+# ggsave(
+#     filename = "../02_Results/06_dapc_pred_g_123.pdf", 
+#     plot = dapc_v4_gg_g_combined, 
+#     width = 10, height = 6
+# )
+```
+
+```{r}
+dapc_v4_gg_combined <- (dapc_v4_gg_c_12 + labs(tag = "(a)")) +
+    (dapc_v4_gg_g_12 + labs(tag = "(b)")) +
+    plot_layout(ncol = 2, guides = "collect", axis_titles = "collect_y") &
+    # plot_annotation(tag_levels = "a", tag_prefix = "(", tag_suffix = ")") &
+    theme(
+        axis.title = element_text(size = 15),
+        axis.text = element_text(size = 13),
+        legend.text = element_text(size = 13),
+        legend.title = element_text(size = 15),
+        plot.tag = element_text(size = 20),
+        legend.position = "bottom",
+        legend.box = "vertical")
+
+# dapc_v4_gg_combined
+
+# ggsave(
+#     filename = "../02_Results/06_dapc_pred_combined.pdf", 
+#     plot = dapc_v4_gg_combined, 
+#     width = 13, height = 6
+# )
+```

@@ -1,0 +1,369 @@
+```{r}
+#| eval: false
+
+# In this cell, code is not run to reduce rendering time
+
+# Compute pairwise fst
+# Unnecessary computations are set to FALSE
+# Takes 2-4 minutes
+pairwise_fst <- compute.fstats(
+    pooldata_raw, 
+    computeF3 = FALSE, 
+    computeF4 = FALSE, 
+    computeQmat = FALSE, 
+    output.pairwise.div = FALSE
+)
+
+# Save object for faster loading
+save(pairwise_fst, file = "../02_Results/04_pairwise_fst.RData")
+```
+```{r}
+# Load fst object
+load("../02_Results/04_pairwise_fst.RData")
+
+pairwise_fst_long <- pairwise_fst@pairwise.fst |> 
+    # Remove duplicated comparisons (currently, Sample1 vs. Sample2 and Sample2 vs. Sample1 exist -> remove triangle from pairwise matrix)
+    get_lower_tri() |> 
+    as.data.frame() |> 
+    mutate(Sample1 = rownames(pairwise_fst@pairwise.fst)) |> 
+    pivot_longer(cols = starts_with("Kaech"), names_to = "Sample2", values_to = "Fst_pairwise") |> 
+    # Remove rows containing NAs = remove dublicated comparisons
+    filter(!is.na(Fst_pairwise)) |> 
+    # Remove self comparisons = keep rows where Sample1 != Sample2
+    filter(Sample1 != Sample2) |> 
+    left_join(
+        select(unique_id, Sample, Location, Year, Management, Cultivar, Replicate) |> 
+            rename_with(~paste0(.x, "1")), 
+        by = "Sample1"
+    ) |>
+    left_join(
+        select(unique_id, Sample, Location, Year, Management, Cultivar, Replicate) |> 
+            rename_with(~paste0(.x, "2")), 
+        by = "Sample2"
+    )
+```
+
+Cultivars could be differentiated with an overall mean $F_{ST}$ value 0.06727395 and standard deviation of 0.02662447.
+Managements are similar with mean $F_{ST}$ values of 0.0644, 0.0652, and 0.0655 and standard deviations of 0.00746, 0.00757, and 0.00655 for regular cutting, grazing, and simulated grazing, respectively (@fig-fst_management).
+Years are similar with mean $F_{ST}$ values of 0.0594, 0.0686, and 0.0666 and median standard deviations of 0.00907, 0.00756, and 0.00566 for 2020, 2022, and 2023, respectively.
+
+```{r}
+#| label: fig-fst_management
+#| fig-cap: "Mean fixation index (Fst) values between cultivar-year combinations per management (a: regular cutting; b: grazing; c: simulated grazing) and between cultivar-management combinations per year (d: 2020, e: 2022, f: 2023)."
+#| fig-cap-location: bottom
+#| fig-width: 8
+#| fig-height: 12
+
+# 1. General settings
+mgmts <- c("C","G","GS")
+cultivars <- c("Ara","Ari","Rep","Arc","Art","Alg")
+years <- c("2020","2022","2023")
+
+# Order: Ara_2020, Ara_2022, Ara_2023, Ari_2020, ...
+group_levels <- expand_grid(Cultivar = cultivars, Year = years) |>
+  transmute(Group = paste(Cultivar, Year, sep = "_")) |>
+  pull(Group)
+
+# Order: Ara_C, Ara_G, Ara_GS, Ari_C, ...
+group_levels_man <- expand_grid(Cultivar = cultivars, Management = mgmts) |> 
+    transmute(Group = paste(Cultivar, Management, sep = "_")) |> 
+    pull(Group)
+
+# Set tick labels
+# tick_labels <- group_levels
+tick_labels <- str_remove(group_levels, "(?<=_)\\d{2}")
+
+tick_labels_man <- group_levels_man
+
+
+# 2. Function to summarise to cultivar-year group pairs within one management 
+# (or cultivar-management group pairs within one year) and keep only one triangle
+sum_mgmtyr <- function(m, plot_groups = "management", groups = group_levels) {
+
+    if (plot_groups == "management") {
+        data <- pairwise_fst_long |>
+            filter(Management1 == m, Management2 == m) |>
+            filter(!str_detect(Cultivar1, "_"), !str_detect(Cultivar2, "_")) |>
+            mutate(
+                G1 = paste(Cultivar1, Year1, sep = "_"),
+                G2 = paste(Cultivar2, Year2, sep = "_"),
+                i1 = match(G1, groups),
+                i2 = match(G2, groups)
+            )
+    }
+
+    if (plot_groups == "year") {
+        data <- pairwise_fst_long |>
+            filter(Year1 == m, Year2 == m) |>
+            filter(!str_detect(Cultivar1, "_"), !str_detect(Cultivar2, "_")) |>
+            mutate(
+                G1 = paste(Cultivar1, Management1, sep = "_"),
+                G2 = paste(Cultivar2, Management2, sep = "_"),
+                i1 = match(G1, groups),
+                i2 = match(G2, groups)
+            )
+    }
+
+    data |>
+    filter(!is.na(i1), !is.na(i2)) |>
+    mutate(
+        # Specify order for later heatmap
+        GroupX = if_else(i1 <= i2, G1, G2),
+        GroupY = if_else(i1 <= i2, G2, G1)
+    ) |>
+    group_by(GroupX, GroupY) |>
+    # Compute summary metrics
+    summarise(
+        n = n(),
+        mean = mean(Fst_pairwise),
+        sd   = sd(Fst_pairwise),
+        cv = sd / mean * 100,
+        .groups = "drop"
+    ) |>
+    complete(
+        # Fix group order
+        GroupX = factor(groups, levels = groups),
+        GroupY = factor(groups, levels = groups)
+    ) |>
+    mutate(
+        Grouping_factor = m,
+        ix = match(as.character(GroupX), groups),
+        iy = match(as.character(GroupY), groups)
+    ) |>
+    # Keep one triangle and diagonal
+    filter(iy >= ix)
+}
+
+# 2. Apply summarise function (get a list with 3 elements, i.e., one for each management or each year)
+summ <- mgmts |> 
+    set_names() |> 
+    map(sum_mgmtyr)
+
+summ_man <- years |> 
+    set_names() |> 
+    map(sum_mgmtyr, plot_groups = "year", groups = group_levels_man)
+
+# 3. Set shared legend limits
+all <- bind_rows(summ) |> 
+    bind_rows(bind_rows(summ_man))
+
+lims_mean <- quantile(all$mean, probs = c(0,1)) |> as.numeric()
+# For sd and cv, use 0 to .9 quantile to better see differences
+lims_sd <- quantile(all$sd, probs = c(0,.9)) |> as.numeric()
+lims_cv <- quantile(all$cv, probs = c(0,.95)) |> as.numeric()
+
+# 4. Function to plot
+fst_heat <- function(df, value = c("mean","sd", "cv"), lims, title, fill_lab, set_ticklabels = tick_labels, groups = group_levels){
+    value <- match.arg(value)
+
+    ggplot(df, aes(x = GroupX, y = GroupY, fill = .data[[value]])) +
+        geom_tile() +
+        coord_fixed() +
+        scale_x_discrete(limits = groups, labels = set_ticklabels) +
+        # Order y axis from top to bottom (i.e., reversed order of x axis)
+        scale_y_discrete(limits = rev(groups), labels = rev(set_ticklabels)) +
+        scale_fill_viridis_c(limits = lims, oob = squish, na.value = "grey95") +
+        labs(
+            title = title, 
+            x = NULL, 
+            y = NULL, 
+            fill = fill_lab) +
+        theme_minimal(base_size = 11) +
+        theme(
+            panel.grid = element_blank(),
+            axis.text.x = element_text(angle = 45, hjust = 1),
+            legend.position = "bottom",
+            plot.title = element_text(face = "bold", size = 12)
+        )
+}
+
+# 5. Build plots for each metric
+# a. per Management
+# Mean 
+fst_heat_mean <- imap(
+    summ, 
+    ~ fst_heat(
+        .x, 
+        "mean", 
+        lims_mean, paste0("Management: ", .y), 
+        expression(paste("Mean ", italic(F)[ST]))
+    )
+)
+# SD
+fst_heat_sd <- imap(
+    summ, 
+    ~ fst_heat(
+        .x, 
+        "sd",   
+        lims_sd,   
+        paste0("Management: ", .y), 
+        expression(paste("s.d. (", italic(F)[ST], ")"))
+    )
+)
+# CV
+fst_heat_cv <- imap(
+    summ, 
+    ~ fst_heat(
+        .x, 
+        "cv",   
+        lims_cv,   
+        paste0("Management: ", .y), 
+        expression(paste("CV% (", italic(F)[ST], ")"))
+    )
+)
+
+# b. per Year
+# Mean 
+fst_heat_mean_man <- imap(
+    summ_man, 
+    ~ fst_heat(
+        .x, 
+        "mean", 
+        lims_mean, paste0("Year: ", .y), 
+        expression(paste("Mean ", italic(F)[ST])),
+        tick_labels_man,
+        group_levels_man
+    )
+)
+# SD
+fst_heat_sd_man <- imap(
+    summ_man, 
+    ~ fst_heat(
+        .x, 
+        "sd",   
+        lims_sd,   
+        paste0("Year: ", .y), 
+        expression(paste("s.d. (", italic(F)[ST], ")")),
+        tick_labels_man,
+        group_levels_man
+    )
+)
+# CV
+fst_heat_cv_man <- imap(
+    summ_man, 
+    ~ fst_heat(
+        .x, 
+        "cv",   
+        lims_cv,   
+        paste0("Year: ", .y), 
+        expression(paste("CV% (", italic(F)[ST], ")")),
+        tick_labels_man,
+        group_levels_man
+    )
+)
+
+# 6. Combine plot for each metric: 
+# a. per Management; 3 rows (C,G,GS)
+fst_heat_col_mean <- (fst_heat_mean[["C"]] / fst_heat_mean[["G"]] / fst_heat_mean[["GS"]]) +
+  plot_layout(guides = "collect") & 
+  theme(legend.position = "bottom")
+
+fst_heat_col_sd <- (fst_heat_sd[["C"]] / fst_heat_sd[["G"]] / fst_heat_sd[["GS"]]) +
+  plot_layout(guides = "collect") & 
+  theme(legend.position = "bottom")
+
+fst_heat_col_cv <- (fst_heat_cv[["C"]] / fst_heat_cv[["G"]] / fst_heat_cv[["GS"]]) +
+  plot_layout(guides = "collect") & 
+  theme(legend.position = "bottom")
+
+# b. per Year; 3 rows (2020,2022,2023)
+fst_heat_col_mean_man <- (fst_heat_mean_man[["2020"]] / fst_heat_mean_man[["2022"]] / fst_heat_mean_man[["2023"]]) +
+  plot_layout(guides = "collect") & 
+  theme(legend.position = "bottom")
+
+fst_heat_col_sd_man <- (fst_heat_sd_man[["2020"]] / fst_heat_sd_man[["2022"]] / fst_heat_sd_man[["2023"]]) +
+  plot_layout(guides = "collect") & 
+  theme(legend.position = "bottom")
+
+fst_heat_col_cv_man <- (fst_heat_cv_man[["2020"]] / fst_heat_cv_man[["2022"]] / fst_heat_cv_man[["2023"]]) +
+  plot_layout(guides = "collect") & 
+  theme(legend.position = "bottom")
+
+# a. per Management
+# Mean and SD
+# fst_heat_final_mean_sd <- fst_heat_col_mean | fst_heat_col_sd
+# fst_heat_final_mean_sd
+
+# Mean and CV
+# fst_heat_final_mean_cv <- (fst_heat_col_mean | fst_heat_col_cv) & 
+#     plot_annotation(
+#         tag_levels = "a", 
+#         tag_prefix = "(", 
+#         tag_suffix = ")"
+#     ) & 
+#     labs(title = NULL) &
+#     theme(plot.tag = element_text(size = 20))
+# fst_heat_final_mean_cv
+
+# ggsave(
+#     filename = "../02_Results/04_fst_combined_mean_cv.pdf", 
+#     plot = fst_heat_final_mean_cv, 
+#     width = 8, height = 12
+# )
+
+# a. and b.
+# Mean
+fst_heat_final_mean_mean <- ((fst_heat_mean[["C"]] / fst_heat_mean[["G"]] / fst_heat_mean[["GS"]]) |
+    (fst_heat_mean_man[["2020"]] / fst_heat_mean_man[["2022"]] / fst_heat_mean_man[["2023"]])) +
+    plot_layout(guides = "collect") & 
+    theme(legend.position = "bottom") &
+    plot_annotation(
+        tag_levels = "a"
+    ) & 
+    labs(title = NULL) &
+    theme_fig(8)
+
+fst_heat_final_mean_mean
+
+ggsave(
+    filename = "../02_Results/04_fst_combined_mean_mean.pdf", 
+    plot = fst_heat_final_mean_mean, 
+    width = 8, height = 12
+)
+
+
+# Overview of fst per management
+# summ[["C"]] |> 
+#     group_by(Grouping_factor) |> 
+#     summarise(fst_mean_mean = mean(mean), fst_sd_mean = mean(sd))
+
+# summ[["G"]] |> 
+#     group_by(Grouping_factor) |> 
+#     summarise(fst_mean_mean = mean(mean), fst_sd_mean = mean(sd))
+
+# summ[["GS"]] |> 
+#     group_by(Grouping_factor) |> 
+#     summarise(fst_mean_mean = mean(mean), fst_sd_mean = mean(sd))
+
+# b. per Year
+# Overview of fst per management
+# summ_man[["2020"]] |> 
+#     group_by(Grouping_factor) |> 
+#     summarise(fst_mean_mean = mean(mean), fst_sd_mean = mean(sd))
+
+# summ_man[["2022"]] |> 
+#     group_by(Grouping_factor) |> 
+#     summarise(fst_mean_mean = mean(mean), fst_sd_mean = mean(sd))
+
+# summ_man[["2023"]] |> 
+#     group_by(Grouping_factor) |> 
+#     summarise(fst_mean_mean = mean(mean), fst_sd_mean = mean(sd))
+
+# a. and b.
+# Overall mean of single-cultivar samples...
+# pairwise_fst_long |> 
+#     filter(
+#         !str_detect(Cultivar1, "_"), 
+#         !str_detect(Cultivar2, "_")
+#     ) |> 
+#     pull(Fst_pairwise) |>
+#     mean()
+# ...and sd
+# pairwise_fst_long |> 
+#     filter(
+#         !str_detect(Cultivar1, "_"), 
+#         !str_detect(Cultivar2, "_")
+#     ) |> 
+#     pull(Fst_pairwise) |>
+#     sd() 
+```

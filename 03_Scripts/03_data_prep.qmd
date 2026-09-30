@@ -1,0 +1,367 @@
+Loading the vcf.gz file was computationally too intensive. Therefore, the pooldata object was built manually based on allele count data.
+
+Low allele counts (i.e., <20) were set to `NA`.
+```{r}
+#| eval: false
+
+# In this cell, code is not run to reduce rendering time
+
+# Loading the compressed VCF file is computationally too intensive. Therefore, the generated ALT- and REF-allele-counts files are used to mannually generate a pooldata object
+
+# Read files to build pooldata object
+# Reference allele count
+REF <- read.table(
+    gzfile("../01_Data/REF_counts.txt.gz"),
+    header = TRUE,
+    sep = "\t",
+    stringsAsFactors = FALSE
+)
+
+# Extract and save sample names
+samples_raw <- colnames(REF)
+
+# Alternative allele count
+ALT <- read.table(
+    gzfile("../01_Data/ALT_counts.txt.gz"),
+    header = TRUE,
+    sep = "\t",
+    stringsAsFactors = FALSE
+)
+
+# Adapt sample names due to mislabeling during sampling
+
+# Define samples to remove
+samples_rm <- c(
+  "Kaech_1a_2020_LT_P5",
+  "Kaech_1a_2020_LT_P29",
+  "Kaech_1b_2020_LT_P53"
+)
+
+# Define samples to rename
+samples_rename <- c(
+  "Kaech_1a_2020_LT_P1"  = "Kaech_1a_2020_LT_P2",
+  "Kaech_1a_2020_LT_P2"  = "Kaech_1a_2020_LT_P3",
+  "Kaech_1a_2020_LT_P3"  = "Kaech_1a_2020_LT_P4",
+  "Kaech_1a_2020_LT_P4"  = "Kaech_1a_2020_LT_P5",
+  "Kaech_1a_2020_LT_P25" = "Kaech_1a_2020_LT_P26",
+  "Kaech_1a_2020_LT_P26" = "Kaech_1a_2020_LT_P27",
+  "Kaech_1a_2020_LT_P27" = "Kaech_1a_2020_LT_P28",
+  "Kaech_1a_2020_LT_P28" = "Kaech_1a_2020_LT_P29",
+  "Kaech_1b_2020_LT_P49" = "Kaech_1b_2020_LT_P50",
+  "Kaech_1b_2020_LT_P50" = "Kaech_1b_2020_LT_P51",
+  "Kaech_1b_2020_LT_P51" = "Kaech_1b_2020_LT_P52",
+  "Kaech_1b_2020_LT_P52" = "Kaech_1b_2020_LT_P53",
+#   Labels of P9 and P11 were switched in LT 2022
+  "Kaech_2b_2022_LT_P9" = "Kaech_2b_2022_LT_P11",
+  "Kaech_2b_2022_LT_P11" = "Kaech_2b_2022_LT_P9"
+)
+
+# Function to remove and rename samples
+fix_samples <- function(df) {
+    # Remove samples
+    df <- df[, !colnames(df) %in% samples_rm]
+    # Rename samples
+  cn <- colnames(df)
+  cn[cn %in% names(samples_rename)] <- samples_rename[cn[cn %in% names(samples_rename)]]
+  colnames(df) <- cn
+
+  df
+}
+
+# Apply function
+REF <- fix_samples(REF)
+ALT <- fix_samples(ALT)
+
+# Convert count data to matrices
+REF_mat_raw <- as.matrix(REF[,-1])
+ALT_mat_raw <- as.matrix(ALT[,-1])
+
+# Total allele count
+TOT_mat <- REF_mat_raw + ALT_mat_raw
+
+# Filter based on total read count
+# Copy to keep raw matrices
+REF_mat <- REF_mat_raw
+ALT_mat <- ALT_mat_raw
+# Set to NA if less than 20 reads
+REF_mat[TOT_mat < 20] <- NA
+ALT_mat[TOT_mat < 20] <- NA
+
+cat("Total values:\t", dim(REF_mat)[1] * dim(REF_mat)[2], "\n",
+    "Number of NAs:\t", sum(is.na(REF_mat)), "\n",
+    "Percentage NAs:\t", 100 * sum(is.na(REF_mat)) / (dim(REF_mat)[1] * dim(REF_mat)[2]), "\n",
+    "SNPs containing NAs:\t", sum(rowSums(is.na(REF_mat)) > 0), "\n",
+    "Samples containing NAs:\t", sum(colSums(is.na(REF_mat)) > 0))
+```
+
+```{r}
+#| eval: false
+
+# In this cell, code is not run to reduce rendering time
+
+plot_missingness_overview <- function(threshold_snp) {
+
+    thresholds <- seq(0, 100)
+
+    # Left panel
+    snp_na_pct_raw <- rowMeans(is.na(REF_mat)) * 100
+
+    df_snp <- map_df(thresholds, ~{
+        tibble(
+            threshold = .x,
+            snps = sum(snp_na_pct_raw <= .x)
+        )
+    })
+
+    gg_left <- ggplot(df_snp, aes(threshold, snps)) +
+        geom_point(
+            shape = 21, fill = NA, color = "black",
+            stroke = .5, size = 2
+        ) +
+        labs(
+            x = "Allowed NAs per SNP [%]",
+            y = "SNPs retained [counts]"
+        ) +
+        theme_bw()
+
+    # Right panel
+    df_sample_all <- map_df(threshold_snp, function(th) {
+        
+        keep_snps_tmp <- which(snp_na_pct_raw <= th)
+        REF_tmp <- REF_mat[keep_snps_tmp, , drop = FALSE]
+
+        tibble(
+            snp_filter = factor(
+                th,
+                levels = sort(threshold_snp)
+            ),
+            threshold = thresholds,
+            samples = map_int(thresholds, ~{
+                sum(colMeans(is.na(REF_tmp)) * 100 <= .x)
+        })
+    )
+    })
+
+
+    gg_right <- ggplot(df_sample_all, aes(threshold, samples, color = snp_filter)) +
+        geom_point(
+            shape = 21, fill = NA, stroke = .5, size = 2
+        ) +
+        labs(
+            x = "Allowed NAs per sample [%]",
+            y = "Samples retained [counts]"
+        ) +
+        scale_color_viridis_d(
+            name = "SNP filter [%]",
+            option = "D") +
+        theme_bw() +
+        theme(text = element_text(color = "black"))
+
+    # Return list containing plots
+    return(list(
+        snp_filter = gg_left,
+        sample_filter = gg_right
+    ))
+}
+
+snp_threshold_gg <- c(5,10,20,50)
+
+# Takes a while
+gg_missing <- plot_missingness_overview(snp_threshold_gg)
+
+# Save plot and object
+# ggsave(
+#     filename = "../02_Results/03_missingness_overview.pdf",
+#     plot = gg_missing[[1]] + gg_missing[[2]],
+#     width = 8,
+#     height = 6
+# )
+
+save(gg_missing, file = "../02_Results/03_missingness_overview.RData")
+```
+
+Two filters were applied to the allele count data (@fig-missing). First, the allowed percentage of `NA`s per SNP was set to 5%, which resulted in approximately 80k retained SNPs. Second, the allowed percentage of `NA`s per sample was set to 20%, which resulted in 434 retained samples.
+```{r}
+#| label: fig-missing
+#| fig-cap: "Number of SNPs retained after depending on allowed NAs per SNP (left). Number of retained samples depending on allowed NAs per sample and depending on preseded SNP filtering (right). Selected filters are marked with vertical lines."
+#| fig-cap-location: bottom
+#| fig-width: 8
+#| fig-height: 6
+
+load("../02_Results/03_missingness_overview.RData")
+
+gg_missing[[1]] + 
+    geom_vline(xintercept = 5) +
+    gg_missing[[2]] + 
+    geom_vline(xintercept = 20)
+```
+
+```{r}
+#| eval: false
+
+# In this cell, code is not run to reduce rendering time
+
+# 1. Settings
+
+# Set maximum allowed missingness for SNPs
+threshold_snp <- c(5,10)
+
+# Set maximum allowed missingness for samples
+threshold_sample <- c(10,20)
+
+# Create filtering combinations based on thresholds
+threshold_filter_grid <- crossing(
+    snp_miss = threshold_snp,
+    sample_miss = threshold_sample
+)
+
+# Load SNP info
+snp_info <- read.table(
+    "../01_Data/snp_info.txt",
+    header = FALSE,
+    sep = "\t",
+    col.names = c("CHROM", "POS", "REF", "ALT")
+)
+
+# 2. Define filter function
+
+pooldata_build <- function(snp_miss, sample_miss){
+
+    # Update user
+    message("Generating object:\n\t", 
+    snp_miss, "% allowed missingness in SNPs\n\t", 
+    sample_miss, "% missingness in samples\n")
+
+    # a) SNP filter
+    snp_na_pct <- rowMeans(is.na(REF_mat)) * 100
+    keep_snps <- which(snp_na_pct <= snp_miss)
+
+    # Subset reference and alternative allele matrix
+    REF_sub <- REF_mat[keep_snps, , drop = FALSE]
+    ALT_sub <- ALT_mat[keep_snps, , drop = FALSE]
+
+    # b) Sample filter
+    sample_na_pct <- colMeans(is.na(REF_sub)) * 100
+    keep_samples <- which(sample_na_pct <= sample_miss)
+
+    # Subset reference and alternative allele matrix
+    REF_filtered <- REF_sub[, keep_samples, drop = FALSE]
+    ALT_filtered <- ALT_sub[, keep_samples, drop = FALSE]
+
+    # c) Remove SNPs becoming fully NA after sample filtering
+    TOT_filtered <- REF_filtered + ALT_filtered
+    keep_snps_notallNA <- which(rowSums(!is.na(TOT_filtered)) > 0)
+
+    REF_filtered <- REF_filtered[keep_snps_notallNA, , drop = FALSE]
+    ALT_filtered <- ALT_filtered[keep_snps_notallNA, , drop = FALSE]
+
+    # d) Subset SNP info
+    snp_info_filtered <- snp_info[keep_snps, , drop = FALSE]
+    snp_info_filtered <- snp_info_filtered[keep_snps_notallNA, , drop = FALSE]
+
+    # e) Sample information
+    # Extract sample names
+    samplenames <- colnames(REF_filtered)
+
+    # Define poolsizes
+    # Samples from greenhouse and field experiment contain 30 and 60 plants, respectively
+    poolsizes <- ifelse(grepl("2025", samplenames), 30, 60)
+
+    # f) Generate objects
+    pooldata_object <- new(
+        "pooldata",
+        refallele.readcount = REF_filtered,
+        # Total read coverage = REF count + ALT count data
+        readcoverage = REF_filtered + ALT_filtered,
+        snp.info = snp_info_filtered,
+        # Poolsizes *2 because haploid poolsize is needed, samples are assumed to be diploid
+        poolsizes = poolsizes * 2,
+        poolnames = samplenames,
+        nsnp = nrow(snp_info_filtered),
+        npools = ncol(REF_filtered)
+    )
+
+    return(pooldata_object)
+}
+
+# 3. Create pooldata objects
+
+walk2(
+  threshold_filter_grid$snp_miss,
+  threshold_filter_grid$sample_miss,
+  ~ {
+    pooldata_raw <- pooldata_build(.x, .y)
+
+    filename <- sprintf(
+      "../02_Results/03_pooldata_raw_SNP%d_Sample%d.RData",
+      .x, .y
+    )
+
+    save(pooldata_raw, file = filename)
+    message("Saved: ", filename, "\n\n")
+  }
+)
+```
+
+```{r}
+# 4. Load pooldata object used for analysis (comment/uncomment)
+
+# load("../02_Results/03_pooldata_raw_SNP5_Sample10.RData")
+load("../02_Results/03_pooldata_raw_SNP5_Sample20.RData")
+# load("../02_Results/03_pooldata_raw_SNP10_Sample10.RData")
+# load("../02_Results/03_pooldata_raw_SNP10_Sample20.RData")
+```
+
+```{r}
+# Load unique id to add information to the samples
+unique_id_raw <- read.csv(file = "../01_Data/unique_ID_raw.csv", sep = ";") |> 
+    mutate_all(as.character)
+
+samplenames_df <- data.frame(Sample = pooldata_raw@poolnames) |> 
+    separate_wider_delim(Sample, 
+    delim = "_", 
+    names = c("Name", "Plate", "Year", "Location", "Plot"), 
+    cols_remove = FALSE) |> 
+    mutate(Plot = str_extract(Plot, "\\d+"))
+
+unique_id <- samplenames_df |> 
+    left_join(unique_id_raw, by = c("Plot", "Location")) |> 
+    # Add information to greenhouse samples
+    mutate(
+        Replicate = case_when(
+            Year == "2025" ~ Plot,
+            TRUE ~ Replicate
+        ),
+        Plot = case_when(
+            Year == "2025" ~ NA,
+            TRUE ~ Plot
+            ),
+        Management = case_when(
+            Year == "2025" ~ NA,
+            TRUE ~ Management
+        ),
+        Composition = case_when(
+            Location == "Ara" ~ "1",
+            Location == "Ari" ~ "2",
+            Location == "Rep" ~ "3",
+            Location == "Arc" ~ "4",
+            Location == "Art" ~ "5",
+            Location == "Alg" ~ "6",
+            TRUE ~ Composition
+        ),
+        Location = case_when(
+            Year == "2025" ~ "ZH",
+            TRUE ~ Location
+        ),
+        Cultivar = case_when(
+            Composition == "1" ~ "Ara",
+            Composition == "2" ~ "Ari",
+            Composition == "3" ~ "Rep",
+            Composition == "4" ~ "Arc",
+            Composition == "5" ~ "Art",
+            Composition == "6" ~ "Alg",
+            Composition == "7" ~ "Ari_Rep",
+            Composition == "8" ~ "Ari_Art",
+            Composition == "9" ~ "Ari_Alg"
+        ))
+```

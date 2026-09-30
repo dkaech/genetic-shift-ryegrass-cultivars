@@ -1,0 +1,8 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+
+# Ignore large data files
+01_Data/
+02_Results/*pooldata*

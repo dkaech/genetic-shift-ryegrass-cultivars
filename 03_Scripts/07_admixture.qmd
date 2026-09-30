@@ -1,0 +1,787 @@
+
+Analysis using ADMIXTURE is based on the same set of samples and SNPs like the analysis above.
+```{r}
+# Admixture analysis should be based on same sample and snp set like the analysis above
+# For this, two txt files will be generated: 
+# 1. file containing the correct sample names 
+# 2. file containing the same snps
+
+# 1. Sample names
+
+# File will contain 4 columns:
+# i: sample names in vcf
+# ii: i with sample names present in sample_rm labeled as "remove"
+# iii: ii with sample names replaced by samples_rename
+# iv: iii with samples removed after sample filter labeled as "remove"
+
+# i
+# col1 <- samples_raw[-1]
+
+# ii
+# col2 <- ifelse(col1 %in% samples_rm, paste0(col1, "_remove"), col1)
+
+# iii
+# col3 <- col2
+# rename_match <- match(col2, names(samples_rename))
+# col3[!is.na(rename_match)] <- unname(samples_rename[rename_match[!is.na(rename_match)]])
+
+# iv
+# col4 <- ifelse(col3 %in% pooldata_raw@poolnames, col3, paste0(col3, "_remove"))
+
+# Write file
+# rename_out <- data.frame(col1, col2, col3, col4, stringsAsFactors = F)
+# colnames(rename_out) <- c("samplename_vcf", "samplename_rmmislabel", "samplename_rename", "samplename_pooldata")
+# write.table(
+#     rename_out,
+#     file = "../02_Results/02_samplename_history.tsv",
+#     sep = "\t",
+#     quote = F,
+#     row.names = F
+# )
+
+# For renaming using bcftools, only the last column is needed
+# writeLines(col4, "../02_Results/02_samples_keep.txt")
+
+# 2. SNPs
+# Write txt file containing snp info of the snps present in pooldata object
+# write.table(
+#     data.frame(pooldata_raw@snp.info[,1], pooldata_raw@snp.info[,2]),
+#     file = "../02_Results/02_snps_keep.tsv",
+#     col.names = F,
+#     row.names = F,
+#     sep = "\t",
+#     quote = F
+# )
+
+```
+
+For the analysis, seven subsets of the VCF file are built:
+1. Single-cultivar samples (from field and greenhouse experiment)
+2. Mixtures under regular cutting: Rep50, Art50, Alg50
+3. Mixtures under grazing cows: Rep50, Art50, Alg50
+
+```{r}
+# 1. Single-cultivar samples
+admix_group1 <- unique_id |> 
+    filter(!str_detect(Cultivar, "_"))
+# writeLines(admix_group1$Sample, "../02_Results/02_admix_group_sc.txt")
+
+# 2. Mixture under regular cutting
+# Rep50
+admix_group2a <- unique_id |> 
+    filter(
+        Management %in% c("C", NA),
+        Cultivar %in% c("Ari","Rep","Ari_Rep")
+    )
+# writeLines(admix_group2a$Sample, "../02_Results/02_admix_group_rep50_c.txt")
+
+# Art50
+admix_group2b <- unique_id |> 
+    filter(
+        Management %in% c("C", NA),
+        Cultivar %in% c("Ari","Art","Ari_Art")
+    )
+# writeLines(admix_group2b$Sample, "../02_Results/02_admix_group_art50_c.txt")
+
+# Alg50
+admix_group2c <- unique_id |> 
+    filter(
+        Management %in% c("C", NA),
+        Cultivar %in% c("Ari","Alg","Ari_Alg")
+    )
+# writeLines(admix_group2c$Sample, "../02_Results/02_admix_group_alg50_c.txt")
+
+# 3. Mixture under cow grazing
+# Rep50
+admix_group3a <- unique_id |> 
+    filter(
+        Management %in% c("G", NA),
+        Cultivar %in% c("Ari","Rep","Ari_Rep")
+    )
+# writeLines(admix_group3a$Sample, "../02_Results/02_admix_group_rep50_g.txt")
+
+# Art50
+admix_group3b <- unique_id |> 
+    filter(
+        Management %in% c("G", NA),
+        Cultivar %in% c("Ari","Art","Ari_Art")
+    )
+# writeLines(admix_group3b$Sample, "../02_Results/02_admix_group_art50_g.txt")
+
+# Alg50
+admix_group3c <- unique_id |> 
+    filter(
+        Management %in% c("G", NA),
+        Cultivar %in% c("Ari","Alg","Ari_Alg")
+    )
+# writeLines(admix_group3c$Sample, "../02_Results/02_admix_group_alg50_g.txt")
+```
+
+```{bash}
+#| eval: false
+#| echo: true
+
+# Copy following files to HPC scratch directory:
+# - "../02_Results/02_samples_keep.txt" 
+# - "../02_Results/02_snps_keep.tsv"
+# - 7 txt files with admixture groups
+
+# 1. Activate environment "mapping" and install plink and admixture
+conda activate mapping
+conda install bioconda::plink
+conda install bioconda::admixture
+
+# 2. BCF filtering
+# i. Samples
+# Create index
+sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools index -f --threads 4 ddRAD_var_call_all_filtered_dp20.vcf.gz"
+# Rename samples
+dos2unix 02_samples_keep.txt
+sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools reheader ddRAD_var_call_all_filtered_dp20.vcf.gz --samples 02_samples_keep.txt --threads 4 -o ddRAD_renamed.bcf"
+# Index
+sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools index --threads 4 -f ddRAD_renamed.bcf"
+# Extract sample names containing suffix "remove"
+sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools query -l ddRAD_renamed.bcf | awk '/_remove$/' > samples_to_drop.txt"
+# Filter
+sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools view ddRAD_renamed.bcf -S ^samples_to_drop.txt --threads 4 -Ob -o ddRAD_renamed_removed.bcf"
+# Index
+sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools index --threads 4 -f ddRAD_renamed_removed.bcf"
+
+# ii. SNPs
+dos2unix 02_snps_keep.tsv
+# Filter
+sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools view ddRAD_renamed_removed.bcf -T 02_snps_keep.tsv --threads 4 -Ob -o ddRAD_renamed_removed_snp_removed.bcf"
+# Index (no batch job needed due to reduced file size)
+bcftools index --threads 4 -f ddRAD_renamed_removed_snp_removed.bcf
+
+# Get overview
+bcftools stats ddRAD_renamed_removed_snp_removed.bcf > ddRAD_renamed_removed_snp_removed_stats.txt
+
+# 3. Grouping and file conversion
+# Generate bcf and index for each group
+dos2unix admixture_groups.sh
+
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_sc.txt cultivar/cultivar.bcf \
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_rep50_c.txt c_rep50/c_rep50.bcf \
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_rep50_g.txt g_rep50/g_rep50.bcf \
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_art50_c.txt c_art50/c_art50.bcf \
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_art50_g.txt g_art50/g_art50.bcf \
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_alg50_c.txt c_alg50/c_alg50.bcf \
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_alg50_g.txt g_alg50/g_alg50.bcf
+
+# Generate .bed, .bim., and .fam files
+dos2unix admixture_groups.plink.sh
+sh admixture_groups.plink.sh
+
+# 4. Run admixture
+mkdir logs
+dos2unix submit.admixture.sh
+
+sbatch < submit.admixture.sh
+
+# 5. Create summary files:
+# 1 file per admixture run containing following columns: group, sample, K, Q1..QK, SE1..SEK
+# 1 master file containing cv errors of all admixture runs
+dos2unix admixture_summarise.sh
+bash admixture_summarise.sh
+```
+
+```{r}
+# List all admixture summary files containing cluster memberships
+adm_list <- list.files(path = "../01_Data/05_admixture", pattern = "K", full.names = T)
+
+# Read and bind files
+adm_raw <- map(adm_list, function (x) read.table(x, header = T)) |> 
+    bind_rows() |> 
+    left_join(unique_id, by = c("sample" = "Sample"))
+
+# Function to plot
+# data_in: admixture file
+# group_filter: group name of the admixture run to plot
+# cluster_filter: cluster number of the admixture run to plot
+# color: if provided, clusters will be colored by this colors; if not provided, color by viridis "D"
+# mixture: if contains a value (e.g., "Ari_Rep"): 
+        # 1. dashed lines are inserted to separate mixtures from different years 
+        # 2. horizontal lines indicating the yearly average of a mixture are inserted
+# switch_clusters: only works when cluster_filter == 2, switch label of clusters from 1 to 2 and vice versa
+# linewidth_sep: linewidth of lines separating cultivars (and years if mixture contains value)
+# linewidth_avg: linewidth of lines indicating yearly average of a mixture
+# mixture_name: if mixture contains value, this name will replace current mixture name
+
+admixture_gg <- function(
+    data_in, 
+    group_filter, 
+    cluster_filter, 
+    color = NULL, 
+    mixture = NULL, 
+    switch_clusters = FALSE, 
+    linewidth_sep = 0.5, 
+    linewidth_avg = 1, 
+    mixture_name = NULL) {
+    
+    # 1. Data preparation
+    adm_df <- data_in |>
+    select(group, sample, Management, Year, Cultivar, K, matches("^(Q|SE)\\d+$")) |>
+    # Long format
+    pivot_longer(
+      cols = matches("^(Q|SE)\\d+$"),
+      names_to = c(".value", "cluster_name"),
+      names_pattern = "^(Q|SE)(\\d+)$",
+      values_drop_na = F
+    ) |>
+    # Filter based on function input
+    filter(group == group_filter, K == cluster_filter) |>
+    # Drop rows containing NA in Q
+    drop_na(Q) |>
+    # Set order of Cultivars
+    mutate(
+      Cultivar = factor(
+        Cultivar,
+        levels = c(
+          "Ara",
+          "Ari",
+          "Ari_Rep",
+          "Rep",
+          "Arc",
+          "Ari_Art",
+          "Art",
+          "Ari_Alg",
+          "Alg"
+        )
+      )
+    ) |>
+    # Order samples
+    arrange(Cultivar, Year, sample) |> 
+    # Fix that order
+    mutate(sample = factor(sample, levels = unique(sample)))
+
+    if (switch_clusters && cluster_filter == 2) {
+        adm_df <- adm_df |>
+            mutate(cluster_name = case_when(
+                cluster_name == "1" ~ "2",
+                cluster_name == "2" ~ "1",
+                TRUE ~ as.character(cluster_name)
+            ))
+    }
+
+    # Define samples where the x-axis label should be (i.e., the sample in the middle of the cultivar)
+    lab_df <- adm_df |>
+        group_by(.data[["Cultivar"]]) |>
+        summarise(lab_pos = sample[ceiling(n()/2)]) |>
+        ungroup()
+
+    # Define sample which separate cultivars to place the cultivar separation line
+    cultivar_bounds <- adm_df |>
+        group_by(Cultivar) |>
+        summarise(last = max(as.numeric(sample)), .groups = "drop") |>
+        arrange(Cultivar) |>
+        mutate(is_last = row_number() == n()) |>
+        filter(!is_last) |>
+        transmute(x = last + 0.5, type = "cultivar")
+
+    # Define sample where year separation line should be located
+    if (!is.null(mixture)) {
+        year_bounds_sel <- adm_df |>
+            filter(Cultivar == mixture) |>
+            group_by(Cultivar, Year) |>
+            summarise(last = max(as.numeric(sample)), .groups = "drop_last") |>
+            arrange(Year, .by_group = TRUE) |>
+            mutate(is_last_year = row_number() == n()) |>
+            ungroup() |>
+            filter(!is_last_year) |>
+            transmute(x = last + 0.5, type = "year")
+
+        # Create dataframe to make separation line for cultivars and years
+        vline_df <- bind_rows(cultivar_bounds, year_bounds_sel) |>
+            mutate(type = factor(type, levels = c("cultivar", "year")))
+        
+        # Compute mean within mixture for each year
+        adm_groupmean <- adm_df |>
+            group_by(Cultivar, Year, cluster_name) |>
+            summarise(
+                y = mean(Q, na.rm = TRUE),
+                # Start sample of horizontal line representing mean
+                xstart = min(as.numeric(sample)) - 0.5,
+                # End sample of horizontal line representing mean
+                xend = max(as.numeric(sample)) + 0.5,
+                .groups = "drop"
+            ) |>
+            group_by(Cultivar, Year) |>
+            filter(as.integer(cluster_name) == max(as.integer(cluster_name))) |>
+            ungroup() |>
+            filter(Cultivar == mixture)
+    } else {
+        # If not working with a mixture 
+        vline_df <- cultivar_bounds |>
+            mutate(type = factor(type, levels = c("cultivar", "year")))
+    }
+    # 2. Plotting
+    adm_gg <- ggplot(data = adm_df, mapping = aes(x = sample, y = Q, fill = cluster_name)) +
+        geom_bar(position = "stack", stat = "identity") +
+        coord_cartesian(ylim = c(0, 1), expand = F) +
+        scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+        # If color vector not provided, use viridis
+        {if (!is.null(color)) scale_fill_manual(values = color) else scale_fill_viridis_d(option = "D")} +
+        # scale_fill_manual(values = if (is.null(color)) viridisLite::viridis(as.integer(cluster_filter), option = "D") else color) +
+        scale_x_discrete(
+            breaks = lab_df$lab_pos,
+            # Set x-axis label depending on user input or the Cultivar name in the data frame
+            labels = if (!is.null(mixture) && !is.null(mixture_name)) str_replace_all(lab_df$Cultivar, mixture, mixture_name) else lab_df$Cultivar
+        ) +
+        # Show the yearly mean of mixtures
+        {if (!is.null(mixture)) geom_segment(
+            data = adm_groupmean,
+            aes(x = xstart, xend = xend, y = y, yend = y),
+            inherit.aes = FALSE,
+            color = "white", linewidth = linewidth_avg)} +
+        # Vertical separation lines
+        geom_vline(
+            data = vline_df,
+            aes(xintercept = x, linetype = type),
+            inherit.aes = FALSE,
+            color = "black", linewidth = linewidth_sep
+        ) +
+        # Provide two line types (the second is only used when mixture is plotted)
+        scale_linetype_manual(
+            values = c(cultivar = "solid", year = "dashed"),
+            guide = "none"
+        ) +
+        theme_bw() +
+        theme(
+            legend.position = "none",
+            text = element_text(color = "black", size = 15),
+            axis.title = element_blank()
+        )
+
+    adm_gg
+}
+```
+
+ADMIXTURE analysis of single-cultivar samples showed clear separation of cultivars (@fig-adm_sc).
+
+```{r}
+#| label: fig-adm_sc
+#| fig-cap: "ADMIXTURE analysis based on six perennial ryegrass cultivars: Arara (Ara), Araias (Ari), Repentinia (Rep), Arcturus (Arc), Artonis (Art), Algira (Alg)."
+#| fig-cap-location: bottom
+
+# Preview color codes to be used for the barplot (same colors used for DAPC)
+# pal_viridis <- viridisLite::viridis(6, option = "D")
+# scales::show_col(pal_viridis)
+
+
+# 1. Single-cultivar samples
+pal_sc <- c("#414487FF","#2A788EFF","#440154FF","#22A884FF","#7AD151FF","#FDE725FF")
+
+adm_gg_sc <- admixture_gg(
+    adm_raw, 
+    group_filter = "cultivar", 
+    cluster_filter = "6", 
+    color = pal_sc, 
+    linewidth_sep = 2
+)
+
+ggplotly(adm_gg_sc)
+
+# ggsave(
+#     filename = "../02_Results/07_admixture_sc.pdf",
+#     plot = adm_gg_sc,
+#     width = 10,
+#     height = 6
+# )
+```
+
+```{r}
+# 2. Mixture under regular cutting
+# Rep50
+adm_gg_c_rep50 <- admixture_gg(
+    adm_raw, 
+    group_filter = "c_rep50", 
+    cluster_filter = "2", 
+    color = c("#22A884FF","#FDE725FF"), 
+    mixture = "Ari_Rep", 
+    linewidth_sep = 2, 
+    linewidth_avg = 3,
+    mixture_name = "Rep50"
+)
+
+# ggsave(
+#     filename = "../02_Results/07_admixture_c_rep50.pdf",
+#     plot = adm_gg_c_rep50,
+#     width = 10,
+#     height = 6
+# )
+
+# Art50
+adm_gg_c_art50 <- admixture_gg(
+    adm_raw, 
+    group_filter = "c_art50", 
+    cluster_filter = "2", 
+    color = c("#22A884FF","#7AD151FF"), 
+    mixture = "Ari_Art", 
+    linewidth_sep = 2, 
+    linewidth_avg = 3,
+    mixture_name = "Art50"
+)
+
+# ggsave(
+#     filename = "../02_Results/07_admixture_c_art50.pdf",
+#     plot = adm_gg_c_art50,
+#     width = 10,
+#     height = 6
+# )
+
+# Alg50
+adm_gg_c_alg50 <- admixture_gg(
+    adm_raw, 
+    group_filter = "c_alg50", 
+    cluster_filter = "2", 
+    color = c("#22A884FF","#440154FF"), 
+    mixture = "Ari_Alg", 
+    linewidth_sep = 2, 
+    linewidth_avg = 3,
+    mixture_name = "Alg50",
+    switch_clusters = T
+)
+
+# ggsave(
+#     filename = "../02_Results/07_admixture_c_alg50.pdf",
+#     plot = adm_gg_c_alg50,
+#     width = 10,
+#     height = 6
+# )
+
+# 3. Mixture under cow grazing
+# Rep50
+adm_gg_g_rep50 <- admixture_gg(
+    adm_raw, 
+    group_filter = "g_rep50", 
+    cluster_filter = "2", 
+    color = c("#22A884FF","#FDE725FF"), 
+    mixture = "Ari_Rep", 
+    linewidth_sep = 2, 
+    linewidth_avg = 3,
+    mixture_name = "Rep50"
+)
+
+# ggsave(
+#     filename = "../02_Results/07_admixture_g_rep50.pdf",
+#     plot = adm_gg_g_rep50,
+#     width = 10,
+#     height = 6
+# )
+
+# Art50
+adm_gg_g_art50 <- admixture_gg(
+    adm_raw, 
+    group_filter = "g_art50", 
+    cluster_filter = "2", 
+    color = c("#22A884FF","#7AD151FF"), 
+    mixture = "Ari_Art", 
+    linewidth_sep = 2, 
+    linewidth_avg = 3,
+    mixture_name = "Art50",
+    switch_clusters = T
+)
+
+# ggsave(
+#     filename = "../02_Results/07_admixture_g_art50.pdf",
+#     plot = adm_gg_g_art50,
+#     width = 10,
+#     height = 6
+# )
+
+# Alg50
+adm_gg_g_alg50 <- admixture_gg(
+    adm_raw, 
+    group_filter = "g_alg50", 
+    cluster_filter = "2", 
+    color = c("#22A884FF","#440154FF"), 
+    mixture = "Ari_Alg", 
+    linewidth_sep = 2, 
+    linewidth_avg = 3,
+    mixture_name = "Alg50"
+)
+
+# ggsave(
+#     filename = "../02_Results/07_admixture_g_alg50.pdf",
+#     plot = adm_gg_g_alg50,
+#     width = 10,
+#     height = 6
+# )
+```
+
+ADMIXTURE analysis of mixtures reveals different trends of plot composition depending on the mixture and management (@fig-adm_mx).
+
+```{r}
+#| label: fig-adm_mx
+#| fig-cap: "ADMIXTURE analysis of mixtures containing two perennial ryegrass cultivars sown at a 50:50-ratio: Rep50 contains Araias (Ari) and Repentinia (Rep), Art50 contains Ari and Artonis (Art), Alg50 contains Ari and Algira (Alg). Mixtures were managed under regular cutting (a) and grazing (b). Vertical black lines separate sample types (i.e., single-cultivar samples and mixtures), vertical dashed lines separate mixture samples taken in different years (i.e., 2020, 2022, and 2023), and horizontal white lines represent the mean per year."
+#| fig-cap-location: bottom
+
+# Combine plots
+linewidth_sep_comb <- 1
+linewidth_avg_comb <- 1
+tags_left <- "(a)"
+tags_right <- "(b)"
+
+
+adm_gg_combined_l <- admixture_gg(
+    adm_raw, 
+    group_filter = "c_rep50", 
+    cluster_filter = "2", 
+    color = c("#22A884FF","#FDE725FF"), 
+    mixture = "Ari_Rep", 
+    linewidth_sep = linewidth_sep_comb, 
+    linewidth_avg = linewidth_avg_comb,
+    mixture_name = "Rep50"
+) + labs(tag = tags_left) +
+
+admixture_gg(
+    adm_raw, 
+    group_filter = "c_art50", 
+    cluster_filter = "2", 
+    color = c("#22A884FF","#7AD151FF"), 
+    mixture = "Ari_Art", 
+    linewidth_sep = linewidth_sep_comb, 
+    linewidth_avg = linewidth_avg_comb,
+    mixture_name = "Art50"
+) +
+
+admixture_gg(
+    adm_raw, 
+    group_filter = "c_alg50", 
+    cluster_filter = "2", 
+    color = c("#22A884FF","#440154FF"), 
+    mixture = "Ari_Alg", 
+    linewidth_sep = linewidth_sep_comb, 
+    linewidth_avg = linewidth_avg_comb,
+    mixture_name = "Alg50",
+    switch_clusters = T
+) +
+plot_layout(ncol = 1) +
+    # plot_annotation(tag_levels = "a", tag_prefix = "(", tag_suffix = ")") &
+    theme(plot.tag = element_text(size = 20))
+
+
+adm_gg_combined_r <- admixture_gg(
+    adm_raw, 
+    group_filter = "g_rep50", 
+    cluster_filter = "2", 
+    color = c("#22A884FF","#FDE725FF"), 
+    mixture = "Ari_Rep", 
+    linewidth_sep = linewidth_sep_comb, 
+    linewidth_avg = linewidth_avg_comb,
+    mixture_name = "Rep50"
+) + labs(tag = tags_right) +
+admixture_gg(
+    adm_raw, 
+    group_filter = "g_art50", 
+    cluster_filter = "2", 
+    color = c("#22A884FF","#7AD151FF"), 
+    mixture = "Ari_Art", 
+    linewidth_sep = linewidth_sep_comb, 
+    linewidth_avg = linewidth_avg_comb,
+    mixture_name = "Art50",
+    switch_clusters = T
+) +
+admixture_gg(
+    adm_raw, 
+    group_filter = "g_alg50", 
+    cluster_filter = "2", 
+    color = c("#22A884FF","#440154FF"), 
+    mixture = "Ari_Alg", 
+    linewidth_sep = linewidth_sep_comb, 
+    linewidth_avg = linewidth_avg_comb,
+    mixture_name = "Alg50"
+) +
+plot_layout(ncol = 1) +
+    # plot_annotation(tag_levels = "a", tag_prefix = "(", tag_suffix = ")") &
+    theme(plot.tag = element_text(size = 20))
+
+(adm_gg_combined_lr <- adm_gg_combined_l | adm_gg_combined_r)
+
+# ggsave(
+#     filename = "../02_Results/07_admixture_combined.pdf",
+#     plot = adm_gg_combined_lr,
+#     width = 8,
+#     height = 6
+# )
+
+```
+
+```{r}
+# set width of separation line
+linewidth_sep_admsc <- 1
+
+pal_sc <- c("#414487FF","#2A788EFF","#440154FF","#22A884FF","#7AD151FF","#FDE725FF")
+
+adm_gg_combined_sc <- (admixture_gg(
+    adm_raw, 
+    group_filter = "cultivar", 
+    cluster_filter = "2", 
+    linewidth_sep = linewidth_sep_admsc
+) + labs(tag = "K=2")) /
+(admixture_gg(
+    adm_raw, 
+    group_filter = "cultivar", 
+    cluster_filter = "3", 
+    linewidth_sep = linewidth_sep_admsc
+) + labs(tag = "K=3")) /
+(admixture_gg(
+    adm_raw, 
+    group_filter = "cultivar", 
+    cluster_filter = "4", 
+    linewidth_sep = linewidth_sep_admsc
+) + labs(tag = "K=4")) /
+(admixture_gg(
+    adm_raw, 
+    group_filter = "cultivar", 
+    cluster_filter = "5", 
+    linewidth_sep = linewidth_sep_admsc
+) + labs(tag = "K=5")) /
+(admixture_gg(
+    adm_raw, 
+    group_filter = "cultivar", 
+    cluster_filter = "6", 
+    color = pal_sc, 
+    linewidth_sep = linewidth_sep_admsc
+) + labs(tag = "K=6"))
+
+# ggsave(
+#     filename = "../02_Results/07_admixture_combined_sc.pdf",
+#     plot = adm_gg_combined_sc,
+#     width = 10,
+#     height = 8
+# )
+
+```
+
+```{r}
+# Adapt tags_left and tags_right to "(c)" and "(d)", respectively
+dapc_adm_gg_combined <- dapc_v4_gg_combined / (adm_gg_combined_l | adm_gg_combined_r) & theme(plot.tag = element_text(size = 20))
+
+# dapc_adm_gg_combined
+
+# ggsave(
+#     filename = "../02_Results/07_dapc_admixture_combined.pdf",
+#     plot = dapc_adm_gg_combined,
+#     width = 13,
+#     height = 12
+# )
+```
+
+```{r}
+# Produce lineplot instead of stacked barplot
+
+# Set cultivar_colors
+# df with columns: Cultivar, color (hex)
+cultivar_colors <- data.frame(
+    Cultivar = c("Ara","Ari","Rep","Arc","Art","Alg"),
+    color = c("#414487FF","#22A884FF","#FDE725FF","#2A788EFF","#7AD151FF","#440154FF")
+)
+
+col_map <- setNames(cultivar_colors$color, cultivar_colors$Cultivar)
+
+# Grey for mixtures
+col_mix <- "grey40"
+
+# df to later iterate over all mixtures
+mix_info <- tribble(
+    ~mixture, ~mix_cultivar, ~other,
+    "Rep50",  "Ari_Rep",     "Rep",
+    "Art50",  "Ari_Art",     "Art",
+    "Alg50",  "Ari_Alg",     "Alg"
+)
+
+# Plot one mixture in one management
+# group_filter: admixture group, e.g. "c_rep50"
+admixture_line_gg <- function(data_in, group_filter, mix_cultivar, other, mixture) {
+
+    df <- data_in |>
+        filter(
+            group == group_filter,
+            K == 2,
+            # drops greenhouse samples
+            Year %in% c("2020", "2022", "2023"),   
+            Cultivar %in% c("Ari", other, mix_cultivar)
+        ) |>
+        select(sample, Year, Location, Plot, Cultivar, Q1, Q2) |>
+        mutate(plot_id = paste(Location, Plot, sep = "_"))
+
+    # Find cluster corresponding for ari (higher mean Q in pure ari samples)
+    ari_q1 <- mean(df$Q1[df$Cultivar == "Ari"])
+    ari_q2 <- mean(df$Q2[df$Cultivar == "Ari"])
+
+    df <- df |>
+        mutate(
+            Ari_pct = 100 * if (ari_q1 >= ari_q2) Q1 else Q2,
+            Type = case_when(
+                Cultivar == mix_cultivar ~ mixture,
+                TRUE ~ Cultivar
+            ),
+            # Draw mixtures last so they are on top
+            Type = factor(Type, levels = c("Ari", other, mixture))
+        ) |>
+        arrange(Type)
+
+    # Yearly mean of mixtures
+    mix_mean <- df |>
+        filter(Type == mixture) |>
+        group_by(Year) |>
+        summarise(Ari_pct = mean(Ari_pct), .groups = "drop")
+
+    cols <- c(col_map[c("Ari", other)], setNames(col_mix, mixture))
+
+    ggplot(df, aes(x = Year, y = Ari_pct, group = plot_id, color = Type)) +
+        # position dodge to shift overlapping points
+        geom_line(alpha = .4, linewidth = .7, position = position_dodge(width = .2)) +
+        geom_point(alpha = .4, size = 2, position = position_dodge(width = .2)) +
+        # yearly mean of mixture: solid black
+        geom_line(
+            data = mix_mean,
+            aes(x = Year, y = Ari_pct, group = 1),
+            inherit.aes = FALSE,
+            color = "black",
+            linewidth = .7
+        ) +
+        geom_point(
+            data = mix_mean,
+            aes(x = Year, y = Ari_pct),
+            inherit.aes = FALSE,
+            color = "black",
+            size = 2
+        ) +
+        scale_color_manual(values = cols, name = NULL) +
+        scale_y_continuous(
+            limits = c(0, 100),
+            breaks = seq(0, 100, 25),
+            labels = function(x) paste0(x, "%")
+        ) +
+        labs(x = NULL, y = "Araias ancestry [%]", title = mixture) +
+        theme_bw() +
+        theme(
+            text = element_text(color = "black", size = 15),
+            plot.title = element_text(face = "bold", size = 12),
+            legend.position = "bottom"
+        )
+}
+
+# Prduce three plots per management ("c" or "g")
+admixture_line_list <- function(mgmt) {
+    pmap(
+        mix_info,
+        function(mixture, mix_cultivar, other) {
+            admixture_line_gg(
+                adm_raw,
+                group_filter = paste0(mgmt, "_", tolower(mixture)),
+                mix_cultivar = mix_cultivar,
+                other = other,
+                mixture = mixture
+            )
+        }
+    )
+}
+
+adm_line_c <- admixture_line_list("c")
+adm_line_g <- admixture_line_list("g")
+
+```
