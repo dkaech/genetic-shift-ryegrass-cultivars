@@ -33,20 +33,20 @@ Analysis using ADMIXTURE is based on the same set of samples and SNPs like the a
 # colnames(rename_out) <- c("samplename_vcf", "samplename_rmmislabel", "samplename_rename", "samplename_pooldata")
 # write.table(
 #     rename_out,
-#     file = "../02_Results/02_samplename_history.tsv",
+#     file = "../02_Results/07_samplename_history.tsv",
 #     sep = "\t",
 #     quote = F,
 #     row.names = F
 # )
 
 # For renaming using bcftools, only the last column is needed
-# writeLines(col4, "../02_Results/02_samples_keep.txt")
+# writeLines(col4, "../02_Results/07_samples_keep.txt")
 
 # 2. SNPs
 # Write txt file containing snp info of the snps present in pooldata object
 # write.table(
 #     data.frame(pooldata_raw@snp.info[,1], pooldata_raw@snp.info[,2]),
-#     file = "../02_Results/02_snps_keep.tsv",
+#     file = "../02_Results/07_snps_keep.tsv",
 #     col.names = F,
 #     row.names = F,
 #     sep = "\t",
@@ -64,7 +64,7 @@ For the analysis, seven subsets of the VCF file are built:
 # 1. Single-cultivar samples
 admix_group1 <- unique_id |> 
     filter(!str_detect(Cultivar, "_"))
-# writeLines(admix_group1$Sample, "../02_Results/02_admix_group_sc.txt")
+# writeLines(admix_group1$Sample, "../02_Results/07_admix_group_sc.txt")
 
 # 2. Mixture under regular cutting
 # Rep50
@@ -73,7 +73,7 @@ admix_group2a <- unique_id |>
         Management %in% c("C", NA),
         Cultivar %in% c("Ari","Rep","Ari_Rep")
     )
-# writeLines(admix_group2a$Sample, "../02_Results/02_admix_group_rep50_c.txt")
+# writeLines(admix_group2a$Sample, "../02_Results/07_admix_group_rep50_c.txt")
 
 # Art50
 admix_group2b <- unique_id |> 
@@ -81,7 +81,7 @@ admix_group2b <- unique_id |>
         Management %in% c("C", NA),
         Cultivar %in% c("Ari","Art","Ari_Art")
     )
-# writeLines(admix_group2b$Sample, "../02_Results/02_admix_group_art50_c.txt")
+# writeLines(admix_group2b$Sample, "../02_Results/07_admix_group_art50_c.txt")
 
 # Alg50
 admix_group2c <- unique_id |> 
@@ -89,7 +89,7 @@ admix_group2c <- unique_id |>
         Management %in% c("C", NA),
         Cultivar %in% c("Ari","Alg","Ari_Alg")
     )
-# writeLines(admix_group2c$Sample, "../02_Results/02_admix_group_alg50_c.txt")
+# writeLines(admix_group2c$Sample, "../02_Results/07_admix_group_alg50_c.txt")
 
 # 3. Mixture under cow grazing
 # Rep50
@@ -98,7 +98,7 @@ admix_group3a <- unique_id |>
         Management %in% c("G", NA),
         Cultivar %in% c("Ari","Rep","Ari_Rep")
     )
-# writeLines(admix_group3a$Sample, "../02_Results/02_admix_group_rep50_g.txt")
+# writeLines(admix_group3a$Sample, "../02_Results/07_admix_group_rep50_g.txt")
 
 # Art50
 admix_group3b <- unique_id |> 
@@ -106,7 +106,7 @@ admix_group3b <- unique_id |>
         Management %in% c("G", NA),
         Cultivar %in% c("Ari","Art","Ari_Art")
     )
-# writeLines(admix_group3b$Sample, "../02_Results/02_admix_group_art50_g.txt")
+# writeLines(admix_group3b$Sample, "../02_Results/07_admix_group_art50_g.txt")
 
 # Alg50
 admix_group3c <- unique_id |> 
@@ -114,7 +114,7 @@ admix_group3c <- unique_id |>
         Management %in% c("G", NA),
         Cultivar %in% c("Ari","Alg","Ari_Alg")
     )
-# writeLines(admix_group3c$Sample, "../02_Results/02_admix_group_alg50_g.txt")
+# writeLines(admix_group3c$Sample, "../02_Results/07_admix_group_alg50_g.txt")
 ```
 
 ```{bash}
@@ -122,8 +122,8 @@ admix_group3c <- unique_id |>
 #| echo: true
 
 # Copy following files to HPC scratch directory:
-# - "../02_Results/02_samples_keep.txt" 
-# - "../02_Results/02_snps_keep.tsv"
+# - "../02_Results/07_samples_keep.txt" 
+# - "../02_Results/07_snps_keep.tsv"
 # - 7 txt files with admixture groups
 
 # 1. Activate environment "mapping" and install plink and admixture
@@ -514,14 +514,14 @@ ADMIXTURE analysis of mixtures reveals different trends of plot composition depe
 
 ```{r}
 #| label: fig-adm_mx
-#| fig-cap: "ADMIXTURE analysis of mixtures containing two perennial ryegrass cultivars sown at a 50:50-ratio: Rep50 contains Araias (Ari) and Repentinia (Rep), Art50 contains Ari and Artonis (Art), Alg50 contains Ari and Algira (Alg). Mixtures were managed under regular cutting (a) and grazing (b). Vertical black lines separate sample types (i.e., single-cultivar samples and mixtures), vertical dashed lines separate mixture samples taken in different years (i.e., 2020, 2022, and 2023), and horizontal white lines represent the mean per year."
+#| fig-cap: "ADMIXTURE analysis of mixtures containing two perennial ryegrass cultivars sown at a 50:50-ratio: Rep50 contains Araias (Ari) and Repentinia (Rep), Art50 contains Ari and Artonis (Art), Alg50 contains Ari and Algira (Alg). Mixtures were managed under regular cutting (c) and grazing (d). Vertical black lines separate sample types (i.e., single-cultivar samples and mixtures), vertical dashed lines separate mixture samples taken in different years (i.e., 2020, 2022, and 2023), and horizontal white lines represent the mean per year."
 #| fig-cap-location: bottom
 
 # Combine plots
 linewidth_sep_comb <- 1
 linewidth_avg_comb <- 1
-tags_left <- "(a)"
-tags_right <- "(b)"
+tags_left <- "c"
+tags_right <- "d"
 
 
 adm_gg_combined_l <- admixture_gg(
@@ -653,20 +653,6 @@ adm_gg_combined_sc <- (admixture_gg(
 #     height = 8
 # )
 
-```
-
-```{r}
-# Adapt tags_left and tags_right to "(c)" and "(d)", respectively
-dapc_adm_gg_combined <- dapc_v4_gg_combined / (adm_gg_combined_l | adm_gg_combined_r) & theme(plot.tag = element_text(size = 20))
-
-# dapc_adm_gg_combined
-
-# ggsave(
-#     filename = "../02_Results/07_dapc_admixture_combined.pdf",
-#     plot = dapc_adm_gg_combined,
-#     width = 13,
-#     height = 12
-# )
 ```
 
 ```{r}

@@ -714,8 +714,8 @@ Mixtures managed under grazing cows were predicted based on DAPC Version 1, whic
 ```
 
 ```{r}
-dapc_v4_gg_combined <- (dapc_v4_gg_c_12 + labs(tag = "(a)")) +
-    (dapc_v4_gg_g_12 + labs(tag = "(b)")) +
+dapc_v4_gg_combined <- (dapc_v4_gg_c_12 + labs(tag = "a")) +
+    (dapc_v4_gg_g_12 + labs(tag = "b")) +
     plot_layout(ncol = 2, guides = "collect", axis_titles = "collect_y") &
     # plot_annotation(tag_levels = "a", tag_prefix = "(", tag_suffix = ")") &
     theme(
@@ -727,7 +727,7 @@ dapc_v4_gg_combined <- (dapc_v4_gg_c_12 + labs(tag = "(a)")) +
         legend.position = "bottom",
         legend.box = "vertical")
 
-# dapc_v4_gg_combined
+dapc_v4_gg_combined
 
 # ggsave(
 #     filename = "../02_Results/06_dapc_pred_combined.pdf", 
