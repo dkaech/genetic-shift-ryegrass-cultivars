@@ -10,7 +10,7 @@ pca_dapc_adm_sc
 ggsave(
     filename = "../02_Results/09_pca_dapc_admixture_sc.pdf", 
     plot = pca_dapc_adm_sc, 
-    width = 10, height = 8
+    width = 10, height = 9
 )
 ```
 
@@ -55,13 +55,13 @@ h_line <- 4
 # Combine, with one set of text sizes for the whole figure
 dapc_adm_gg_combined_line <- (dapc_top / line_bottom) +
     plot_layout(heights = c(h_top, 2 * h_line)) &
-    theme_fig(13)
+    theme_fig(12)
 
-# dapc_adm_gg_combined_line
+dapc_adm_gg_combined_line
 
-# ggsave(
-#     filename = "../02_Results/09_dapc_admixture_line_combined.pdf",
-#     plot = dapc_adm_gg_combined,
-#     width = 13, height = h_top + 2 * h_line
-# )
+ggsave(
+    filename = "../02_Results/09_dapc_admixture_line_combined.pdf",
+    plot = dapc_adm_gg_combined_line,
+    width = 12, height = h_top + 2 * h_line
+)
 ```
