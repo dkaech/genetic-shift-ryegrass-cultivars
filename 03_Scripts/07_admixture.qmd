@@ -773,3 +773,129 @@ adm_line_c <- admixture_line_list("c")
 adm_line_g <- admixture_line_list("g")
 
 ```
+
+```{r}
+# Test effect of mixture depending on management
+
+# 1. Ari share per mixture
+mix_group <- tribble(
+    ~group,    ~Mixture, ~mix_cultivar,
+    "c_rep50", "Rep50",  "Ari_Rep",
+    "g_rep50", "Rep50",  "Ari_Rep",
+    "c_art50", "Art50",  "Ari_Art",
+    "g_art50", "Art50",  "Ari_Art",
+    "c_alg50", "Alg50",  "Ari_Alg",
+    "g_alg50", "Alg50",  "Ari_Alg"
+)
+
+ari_share <- map_dfr(seq_len(nrow(mix_group)), function(i) {
+    df <- adm_raw |> 
+        filter(group == mix_group$group[i], K == 2, 
+               Year %in% c("2020", "2022", "2023"))
+    
+    # Ari cluster = cluster with the higher mean Q in pure Ari samples
+    ari_q1 <- mean(df$Q1[df$Cultivar == "Ari"])
+    ari_q2 <- mean(df$Q2[df$Cultivar == "Ari"])
+    
+    df |> 
+        filter(Cultivar == mix_group$mix_cultivar[i]) |> 
+        transmute(Mixture = mix_group$Mixture[i], Management, Location, Replicate, Plot, Year,
+                  Ari_pct = 100 * if (ari_q1 >= ari_q2) Q1 else Q2)
+}) |> 
+    mutate(LocBlock = paste(Location, Replicate, sep = "_"),
+           PlotID   = paste(Location, Plot, sep = "_"))
+
+# 2. Shift per plot: change in Ari share between years
+shift <- ari_share |> 
+    select(Mixture, Management, LocBlock, PlotID, Year, Ari_pct) |> 
+    pivot_wider(names_from = Year, values_from = Ari_pct, names_prefix = "y") |> 
+    mutate(`2022 vs. 2020` = y2022 - y2020,
+           `2023 vs. 2020` = y2023 - y2020,
+           `2023 vs. 2022` = y2023 - y2022) |> 
+    pivot_longer(contains("vs."), names_to = "Period", values_to = "shift")
+
+# 3. Regular cutting vs. cow grazing, paired by block
+shift_tests <- shift |> 
+    select(Mixture, Period, LocBlock, Management, shift) |> 
+    pivot_wider(names_from = Management, values_from = shift) |> 
+    drop_na(C, G) |> 
+    group_by(Period, Mixture) |> 
+    summarise(n = n(), mean_C = mean(C), mean_G = mean(G), diff = mean(C - G),
+              tt = list(t.test(C, G, paired = TRUE)), .groups = "drop") |> 
+    mutate(ci_low  = map_dbl(tt, \(x) x$conf.int[1]),
+           ci_high = map_dbl(tt, \(x) x$conf.int[2]),
+           p       = map_dbl(tt, "p.value"))
+
+# 4. Table with all three comparisons
+f1 <- \(x) str_replace_all(sprintf("%.1f", x), "-", "$-$")
+fp <- \(p) ifelse(p < 0.001, "$<$ 0.001", sprintf("%.3f", p))
+
+# Supplementaries
+# shift_tests |> 
+#     arrange(match(Mixture, c("Rep50", "Art50", "Alg50")), Period) |> 
+#     transmute(Mixture = ifelse(duplicated(Mixture), "", Mixture), Period,
+#               C = f1(mean_C), G = f1(mean_G),
+#               Diff = paste0(f1(diff), " (", f1(ci_low), " to ", f1(ci_high), ")"),
+#               P = fp(p)) |> 
+#     kable(format = "latex", booktabs = TRUE, escape = FALSE, align = "llrrrr",
+#           linesep = c("", "", "\\addlinespace"),
+#           col.names = c("Mixture", "Period", "Regular cutting", "Cow grazing",
+#                         "Difference (95\\% CI)", "\\textit{P}")) |> 
+#     cat()
+
+# 5. Overall test over all three years (mixed model instead of aov, because of missing sample)
+fit_ari <- lmer(Ari_pct ~ Management * Mixture * Year + 
+                    (1 | LocBlock) + (1 | LocBlock:Management) + (1 | PlotID), 
+                data = ari_share)
+
+# Supplementaries
+# anova(fit_ari) |> as.data.frame() |> rownames_to_column("Effect") |> 
+#     transmute(Effect = sapply(strsplit(Effect, ":"), paste, collapse = " $\\times$ "),
+#               Df = NumDF, DenDf = sprintf("%.1f", DenDF), F = sprintf("%.2f", `F value`),
+#               P = fp(`Pr(>F)`)) |> 
+#     kable(format = "latex", booktabs = TRUE, escape = FALSE, align = "lrrrr", linesep = "",
+#           col.names = c("Effect", "Df", "Df (den.)", "\\textit{F}", "\\textit{P}")) |> 
+#     cat()
+
+# 6. Subplot: difference between regular cutting and cow grazing, per block
+# Mean Ari share per mixture, management and year, with 95% CI across plots
+ari_means <- ari_share |> 
+    mutate(Mixture = factor(Mixture, levels = c("Rep50", "Art50", "Alg50")),
+           Management = recode(Management, C = "Regular cutting", G = "Cow grazing")) |> 
+    group_by(Mixture, Management, Year) |> 
+    summarise(n = n(), mean = mean(Ari_pct),
+              ci_low = t.test(Ari_pct)$conf.int[1], ci_high = t.test(Ari_pct)$conf.int[2],
+              .groups = "drop")
+
+# Double strokes on the x axis between 2020 and 2022, positioned relative to the panel
+strokes <- grid::segmentsGrob(
+    x0 = grid::unit((c(1.43, 1.49) - .4) / 3.2, "npc"),
+    x1 = grid::unit((c(1.51, 1.57) - .4) / 3.2, "npc"),
+    y0 = grid::unit(0, "npc") - grid::unit(4, "pt"),
+    y1 = grid::unit(0, "npc") + grid::unit(4, "pt"),
+    gp = grid::gpar(lwd = .5 * ggplot2::.pt)
+)
+
+pd <- position_dodge(width = .3)
+
+# One panel per mixture, in the same look as the line plots above
+ari_ci_gg <- function(mixture) {
+    ggplot(filter(ari_means, Mixture == mixture),
+           aes(Year, mean, color = Management, group = Management)) +
+        geom_line(position = pd) +
+        geom_pointrange(aes(ymin = ci_low, ymax = ci_high), position = pd) +
+        annotation_custom(strokes, xmin = -Inf, xmax = Inf, ymin = -Inf, ymax = Inf) +
+        scale_color_manual(values = c("Regular cutting" = "#0072B2", "Cow grazing" = "#D55E00"), name = NULL) +
+        scale_y_continuous(labels = \(x) paste0(x, "%")) +
+        coord_cartesian(clip = "off") +
+        labs(x = NULL, y = "Share of Araias ancestry [%]", title = mixture) +
+        theme_bw() +
+        theme(
+            text = element_text(color = "black", size = 15),
+            plot.title = element_text(face = "bold", size = 12),
+            legend.position = "bottom"
+        )
+}
+
+ari_ci_list <- map(c("Rep50", "Art50", "Alg50"), ari_ci_gg)   # same order as adm_line_c / adm_line_g
+```

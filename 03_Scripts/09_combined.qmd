@@ -35,6 +35,7 @@ ggsave(
 # Labels only on the left plot of each row
 adm_line_c[[1]] <- adm_line_c[[1]] + labs(tag = "c")
 adm_line_g[[1]] <- adm_line_g[[1]] + labs(tag = "d")
+ari_ci_list[[1]] <- ari_ci_list[[1]] + labs(tag = "e")
 
 # Top: two DAPCs
 dapc_top <- (dapc_v4_gg_c_12 + labs(tag = "a")) +
@@ -42,19 +43,26 @@ dapc_top <- (dapc_v4_gg_c_12 + labs(tag = "a")) +
     plot_layout(ncol = 2, guides = "collect", axis_titles = "collect_y") &
     theme(legend.position = "bottom", legend.box = "vertical")
 
-# Bottom: one row per management, each with its own y axis title
+# Middle: one row per management, each with its own y axis title
 line_row_c <- wrap_plots(adm_line_c, ncol = 3, axis_titles = "collect_y")
 line_row_g <- wrap_plots(adm_line_g, ncol = 3, axis_titles = "collect_y")
 
-line_bottom <- (line_row_c / line_row_g)
+# Bottom: one row with one subplot per mixture
+ci_row <- wrap_plots(ari_ci_list, ncol = 3, axis_titles = "collect_y", guides = "collect") &
+    theme(legend.position = "bottom")
 
 # Heights in inches: the DAPC row at 7, each line row 4
-h_top  <- 6
+h_top <- 6
 h_line <- 4
+h_ci <- 3.5
+
+line_bottom <- (line_row_c / line_row_g / ci_row) +
+    plot_layout(heights = c(h_line, h_line, h_ci))
+
 
 # Combine, with one set of text sizes for the whole figure
 dapc_adm_gg_combined_line <- (dapc_top / line_bottom) +
-    plot_layout(heights = c(h_top, 2 * h_line)) &
+    plot_layout(heights = c(h_top, 2 * h_line + h_ci)) &
     theme_fig(12)
 
 dapc_adm_gg_combined_line
@@ -62,6 +70,6 @@ dapc_adm_gg_combined_line
 ggsave(
     filename = "../02_Results/09_dapc_admixture_line_combined.pdf",
     plot = dapc_adm_gg_combined_line,
-    width = 12, height = h_top + 2 * h_line
+    width = 12, height = h_top + 2 * h_line + h_ci
 )
 ```

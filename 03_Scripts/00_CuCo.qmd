@@ -32,6 +32,7 @@ execute:
 source("01_Init.R", encoding = "UTF-8")
 
 conflicts_prefer(dplyr::filter)
+conflicts_prefer(lmerTest::lmer)
 ```
 
 # Raw read processing and variant calling

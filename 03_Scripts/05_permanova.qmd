@@ -8,10 +8,20 @@ colnames(allele_frequency) <- pooldata_raw@poolnames
 # Transpose matrix
 allele_frequency_t <- t(allele_frequency)
 
-# a. Remove greenhouse samples
+# a. Remove greenhouse samples and add the design identifiers of the split-plot design
+# - LocBlock : block (= replicate) within location (6 levels)
+# - WholePlot: management strip within a block (whole plot)
+# - PlotID   : single plot (sub plot), sampled in three years
+# Rows are sorted so that the three years of a plot are next to each other and in year order.
+# This is needed for the permutation of whole plots below.
 unique_id_pm <- filter(unique_id, !is.na(Management)) |> 
-    # PlotID is added and used in the PERMANOVA to ensure that permutations respect the repeated‑measures structure, because the same plot is sampled across years and thus observations within a plot are not independent.
-    mutate(plot_id = paste(Location, Plot, sep = "_"))
+    mutate(
+        LocBlock  = paste(Location, Replicate, sep = "_"),
+        WholePlot = paste(Location, Replicate, Management, sep = "_"),
+        PlotID    = paste(Location, Plot, sep = "_")
+    ) |> 
+    arrange(LocBlock, Management, PlotID, Year)
+
 
 # b. Keep single cultivar samples
 unique_id_pm_sc <- unique_id_pm |> 
@@ -22,9 +32,6 @@ unique_id_pm_mx <- unique_id_pm |>
     filter(str_detect(Cultivar, "_"))
 
 # Kepp only allele frequencies of samples present in filtered unique id
-# a. All field samples
-allele_frequency_t_filtered <- allele_frequency_t[rownames(allele_frequency_t) %in% unique_id_pm$Sample, , drop = FALSE]
-
 # b. Single-cultivar samples
 allele_frequency_t_filtered_sc <- allele_frequency_t[rownames(allele_frequency_t) %in% unique_id_pm_sc$Sample, , drop = FALSE]
 
@@ -33,14 +40,34 @@ allele_frequency_t_filtered_mx <- allele_frequency_t[rownames(allele_frequency_t
 
 
 # Align row order of allele frequency to that of filtered unique id (needs to be done as distance matrix and sample information are separately added in PERMANOVA and need to have the same sample order)
-# a. All field samples
-allele_frequency_t_filtered <- allele_frequency_t_filtered[match(unique_id_pm$Sample, rownames(allele_frequency_t_filtered)), , drop = FALSE]
-
 # b. Single-cultivar samples
 allele_frequency_t_filtered_sc <- allele_frequency_t_filtered_sc[match(unique_id_pm_sc$Sample, rownames(allele_frequency_t_filtered_sc)), , drop = FALSE]
 
 # c. Mixtures
 allele_frequency_t_filtered_mx <- allele_frequency_t_filtered_mx[match(unique_id_pm_mx$Sample, rownames(allele_frequency_t_filtered_mx)), , drop = FALSE]
+
+# d. Mixtures: fill plot-years that are missing after filtering.
+# Permuting whole plots needs every plot to have all years. The missing allele
+# frequencies are replaced by the mean of the other years of the same plot.
+# CHECK how many plots are filled (should be 1).
+years_all <- sort(unique(unique_id_pm$Year))
+plots_incomplete <- unique_id_pm_mx |> count(PlotID) |> filter(n < length(years_all)) |> pull(PlotID)
+cat("Filled plot-years in mixtures: ", length(plots_incomplete))
+
+for (p in plots_incomplete) {
+    rows <- unique_id_pm_mx |> filter(PlotID == p)
+    new_row <- rows[1, ] |> 
+        mutate(Year = setdiff(years_all, rows$Year)[1],
+               Sample = paste0("filled_", PlotID, "_", Year))
+    new_af <- colMeans(allele_frequency_t_filtered_mx[rows$Sample, , drop = FALSE])
+    allele_frequency_t_filtered_mx <- rbind(allele_frequency_t_filtered_mx, new_af)
+    rownames(allele_frequency_t_filtered_mx)[nrow(allele_frequency_t_filtered_mx)] <- new_row$Sample
+    unique_id_pm_mx <- bind_rows(unique_id_pm_mx, new_row)
+}
+
+unique_id_pm_mx <- arrange(unique_id_pm_mx, LocBlock, Management, PlotID, Year)
+allele_frequency_t_filtered_mx <- allele_frequency_t_filtered_mx[unique_id_pm_mx$Sample, , drop = FALSE]
+
 ```
 
 ```{r}
@@ -49,8 +76,6 @@ allele_frequency_t_filtered_mx <- allele_frequency_t_filtered_mx[match(unique_id
 # In this cell, code is not run to reduce rendering time
 
 # Genetic distance matrix
-# a. All field samples
-d_pm <- dist(allele_frequency_t_filtered, method = "euclidean")
 
 # b. Single-cultivar samples
 d_pm_sc <- dist(allele_frequency_t_filtered_sc, method = "euclidean")
@@ -60,102 +85,165 @@ d_pm_mx <- dist(allele_frequency_t_filtered_mx, method = "euclidean")
 
 # PERMANOVA
 # 1. Define permutation design:
-#  - blocks: set experimental unit (plot id = combination of location and plot number)
-#  - type: randomize within experimental unit
-#  - nperm: number of permutations
-# a. All field samples
-perm_design <- how(blocks = unique_id_pm$plot_id, within = Within(type = "free"), nperm = 9999)
-
+#  - Year (and Year interactions): years are permuted within each plot
+#  - Cultivar / plot composition (sub plot): whole plots, each with its years, are permuted within a management strip
+#  - Management (whole plot): management strips are permuted within a block
 # b. Single-cultivar samples
-perm_design_sc <- how(blocks = unique_id_pm_sc$plot_id, within = Within(type = "free"), nperm = 9999)
+perm_year_sc <- how(blocks = unique_id_pm_sc$PlotID, within = Within(type = "free"), nperm = 9999)
+
+perm_sub_sc <- how(blocks = unique_id_pm_sc$WholePlot, within = Within(type = "free"), nperm = 9999)
+
+perm_wp_sc <- how(blocks = interaction(unique_id_pm_sc$LocBlock, unique_id_pm_sc$Cultivar), 
+                  within = Within(type = "free"), nperm = 9999)
 
 # c. Mixtures
-perm_design_mx <- how(blocks = unique_id_pm_mx$plot_id, within = Within(type = "free"), nperm = 9999)
+perm_year_mx <- how(blocks = unique_id_pm_mx$PlotID, within = Within(type = "free"), nperm = 9999)
 
-# 2. Run
+perm_sub_mx <- how(blocks = unique_id_pm_mx$WholePlot, 
+                   plots = Plots(strata = unique_id_pm_mx$PlotID, type = "free"),
+                   within = Within(type = "none"), nperm = 9999)
 
-# a. All field samples
-# Reproducibility
-set.seed(11)
+# 2 management strips per block (C, G) -> 2^6 = 64 possible permutations: smallest possible P is about 0.016
+perm_wp_mx <- how(blocks = unique_id_pm_mx$LocBlock, 
+                  plots = Plots(strata = unique_id_pm_mx$WholePlot, type = "free"),
+                  within = Within(type = "none"), nperm = 9999)
 
-# PERMANOVA with main factors
+# 2. Model terms and general function
+# Model terms
+rhs_main <- c("LocBlock", "Management", "Cultivar", "Year")
+rhs_int  <- c("LocBlock", "Management * Cultivar", "Year", "Year:Management", "Year:Cultivar")
+
+# General function
 # by = "margin": independent of the factor order set in the model equation
 # parallel = 16: use 16 cores (adapt depending on machine!)
-fit_main <- adonis2(
-    d_pm ~ Location + Year + Management + Cultivar, 
-    data = unique_id_pm, 
-    by = "margin", 
-    permutations = perm_design, 
-    parallel = 16
-)
+run_adonis <- function(rhs, d, data, perm) {
+    adonis2(reformulate(rhs, response = "d"), data = data, by = "margin", 
+            permutations = perm, parallel = 16)
+}
 
-# Save object for faster loading
-save(fit_main, file = "../02_Results/05_permanova_main.RData")
+# 3. Run 
 
 # b. Single-cultivar samples
 # Reproducibility
 set.seed(11)
-
-# PERMANOVA with main factors
-# by = "margin": independent of the factor order set in the model equation
-# parallel = 16: use 16 cores (adapt depending on machine!)
-fit_main_sc <- adonis2(
-    d_pm_sc ~ Location + Year + Management + Cultivar, 
-    data = unique_id_pm_sc, 
-    by = "margin", 
-    permutations = perm_design_sc, 
-    parallel = 16
-)
-
-# Save object for faster loading
-save(fit_main_sc, file = "../02_Results/05_permanova_main_singlecultivar.RData")
-
+fit_sc_year     <- run_adonis(rhs_main, d_pm_sc, unique_id_pm_sc, perm_year_sc)  # use: Year
+fit_sc_year_int <- run_adonis(rhs_int,  d_pm_sc, unique_id_pm_sc, perm_year_sc)  # use: Year:Management, Year:Cultivar
+fit_sc_sub      <- run_adonis(rhs_main, d_pm_sc, unique_id_pm_sc, perm_sub_sc)   # use: Cultivar
+fit_sc_sub_int  <- run_adonis(rhs_int,  d_pm_sc, unique_id_pm_sc, perm_sub_sc)   # use: Management:Cultivar
+fit_sc_wp       <- run_adonis(rhs_main, d_pm_sc, unique_id_pm_sc, perm_wp_sc)    # use: Management
 
 # c. Mixtures
-
 # Reproducibility
 set.seed(11)
+fit_mx_year     <- run_adonis(rhs_main, d_pm_mx, unique_id_pm_mx, perm_year_mx)  # use: Year
+fit_mx_year_int <- run_adonis(rhs_int,  d_pm_mx, unique_id_pm_mx, perm_year_mx)  # use: Year:Management, Year:Cultivar
+fit_mx_sub      <- run_adonis(rhs_main, d_pm_mx, unique_id_pm_mx, perm_sub_mx)   # use: Cultivar
+fit_mx_sub_int  <- run_adonis(rhs_int,  d_pm_mx, unique_id_pm_mx, perm_sub_mx)   # use: Management:Cultivar
+fit_mx_wp       <- run_adonis(rhs_main, d_pm_mx, unique_id_pm_mx, perm_wp_mx)    # use: Management
 
-# PERMANOVA with main factors
-# by = "margin": independent of the factor order set in the model equation
-# parallel = 16: use 16 cores (adapt depending on machine!)
-fit_main_mx <- adonis2(
-    d_pm_mx ~ Location + Year + Management + Cultivar, 
-    data = unique_id_pm_mx, 
-    by = "margin", 
-    permutations = perm_design_mx, 
-    parallel = 16
-)
-
-# Save object for faster loading
-save(fit_main_mx, file = "../02_Results/05_permanova_main_mixtures.RData")
+# Save objects for faster loading
+save(
+    fit_sc_year, fit_sc_year_int, fit_sc_sub, fit_sc_sub_int, fit_sc_wp,
+    fit_mx_year, fit_mx_year_int, fit_mx_sub, fit_mx_sub_int, fit_mx_wp,
+    file = "../02_Results/05_permanova_splitplot.RData")
 ```
 
 
 ```{r}
 # 3. Print results
 
-# a. All field samples
+load("../02_Results/05_permanova_splitplot.RData")
 
-# Load permanova object
-load("../02_Results/05_permanova_main.RData")
+# Check the row names first: terms are named as in the model, e.g. "Management:Cultivar"
+# rownames(fit_mx_wp)
 
-# Print PERMANOVA output
-fit_main
+# Helper: pick rows of an adonis2 object
+pick <- function(fit, terms) {
+    as.data.frame(fit) |> 
+        rownames_to_column("Term") |> 
+        filter(Term %in% terms) |> 
+        select(Term, Df, SumOfSqs, R2, P = `Pr(>F)`)
+}
 
 # b. Single-cultivar samples
-
-# Load permanova object
-load("../02_Results/05_permanova_main_singlecultivar.RData")
-
-# Print PERMANOVA output
-fit_main_sc
+tab_sc <- bind_rows(
+    pick(fit_sc_wp, "LocBlock"),
+    pick(fit_sc_wp, "Management"),
+    pick(fit_sc_sub, "Cultivar"),
+    pick(fit_sc_year, "Year"),
+    pick(fit_sc_sub_int, "Management:Cultivar"),
+    pick(fit_sc_year_int, c("Management:Year", "Cultivar:Year")),
+    pick(fit_sc_year_int, c("Residual", "Total"))
+)
+tab_sc
 
 # c. Mixtures
+tab_mx <- bind_rows(
+    pick(fit_mx_wp, "LocBlock"),
+    pick(fit_mx_wp, "Management"),
+    pick(fit_mx_sub, "Cultivar"),
+    pick(fit_mx_year, "Year"),
+    pick(fit_mx_sub_int, "Management:Cultivar"),
+    pick(fit_mx_year_int, c("Management:Year", "Cultivar:Year")),
+    pick(fit_mx_year_int, c("Residual", "Total"))
+)
+tab_mx
 
-# Load permanova object
-load("../02_Results/05_permanova_main_mixtures.RData")
+# Block (= replicate) is the stratum of the design, not a treatment, so it gets no P. Residual and total have no P.
+no_test <- function(x) mutate(x, P = NA)
 
-# Print PERMANOVA output
-fit_main_mx
+# Table 2: main-effects model
+tab_main_sc <- bind_rows(
+    no_test(pick(fit_sc_wp, "LocBlock")),
+    pick(fit_sc_wp, "Management"),
+    pick(fit_sc_sub, "Cultivar"),
+    pick(fit_sc_year, "Year"),
+    no_test(pick(fit_sc_year, c("Residual", "Total")))
+)
+tab_main_mx <- bind_rows(
+    no_test(pick(fit_mx_wp, "LocBlock")),
+    pick(fit_mx_wp, "Management"),
+    pick(fit_mx_sub, "Cultivar"),
+    pick(fit_mx_year, "Year"),
+    no_test(pick(fit_mx_year, c("Residual", "Total")))
+)
+
+# Supplementary table: interaction model
+tab_int_sc <- bind_rows(
+    pick(fit_sc_sub_int, "Management:Cultivar"),
+    pick(fit_sc_year_int, c("Management:Year", "Cultivar:Year")),
+    no_test(pick(fit_sc_year_int, c("Residual", "Total")))
+)
+tab_int_mx <- bind_rows(
+    pick(fit_mx_sub_int, "Management:Cultivar"),
+    pick(fit_mx_year_int, c("Management:Year", "Cultivar:Year")),
+    no_test(pick(fit_mx_year_int, c("Residual", "Total")))
+)
+
+# Formatting for the manuscript
+tex_tab <- function(sc, mx) {
+    # Drop Total rows
+    sc <- filter(sc, Term != "Total"); mx <- filter(mx, Term != "Total")
+    bind_rows(sc, mx) |>
+        transmute(
+            Set = c("Cultivars", rep("", nrow(sc) - 1), "Mixtures", rep("", nrow(mx) - 1)),
+            Factor = recode(Term, LocBlock = "Replicate", Cultivar = "Plot composition",
+                            `Management:Cultivar` = "Management $\\times$ composition",
+                            `Management:Year`     = "Management $\\times$ year",
+                            `Cultivar:Year`       = "Composition $\\times$ year",
+                            Residual = "Residuals"),
+            SumSq = round(SumOfSqs), var = round(100 * R2, 2), Df,
+            P = case_when(is.na(P) ~ "--", P <= 1e-4 ~ "$\\leq$ 0.0001", TRUE ~ sprintf("%.3f", P))
+        ) |>
+        kable(format = "latex", booktabs = TRUE, escape = FALSE, linesep = "", align = "llrrrr",
+              col.names = c("Sample set", "Factor", "Sum Sq", "var\\textsubscript{tot} [\\%]", "Df", "\\textit{P}")) |>
+        # Gap between sample sets
+        row_spec(nrow(sc), extra_latex_after = "\\addlinespace[0.8em]")
+}
+
+# Formatted table for main text
+# cat(tex_tab(tab_main_sc, tab_main_mx))
+
+# Formatted table for supplementaries
+# cat(tex_tab(tab_int_sc, tab_int_mx))
 ```

@@ -15,7 +15,8 @@ pkgs <- c(
   # Used
   "dplyr", "tidyr", "stringr", "ggplot2",
   "plotly", "purrr", "conflicted", "poolfstat", 
-  "vegan", "adegenet", "patchwork", "ggrepel", "tibble", "scales"
+  "vegan", "adegenet", "patchwork", "ggrepel", 
+  "tibble", "scales", "kableExtra", "lmerTest"
 )
 
 # Get the names installed packages
