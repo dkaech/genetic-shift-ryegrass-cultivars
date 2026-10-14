@@ -41,7 +41,7 @@ ari_ci_list[[1]] <- ari_ci_list[[1]] + labs(tag = "e")
 dapc_top <- (dapc_v4_gg_c_12 + labs(tag = "a")) +
     (dapc_v4_gg_g_12 + labs(tag = "b")) +
     plot_layout(ncol = 2, guides = "collect", axis_titles = "collect_y") &
-    theme(legend.position = "bottom", legend.box = "vertical")
+    theme(legend.position = "bottom", legend.box = "vertical", aspect.ratio = 1)
 
 # Middle: one row per management, each with its own y axis title
 line_row_c <- wrap_plots(adm_line_c, ncol = 3, axis_titles = "collect_y")
