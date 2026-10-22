@@ -824,7 +824,9 @@ shift_tests <- shift |>
               tt = list(t.test(C, G, paired = TRUE)), .groups = "drop") |> 
     mutate(ci_low  = map_dbl(tt, \(x) x$conf.int[1]),
            ci_high = map_dbl(tt, \(x) x$conf.int[2]),
-           p       = map_dbl(tt, "p.value"))
+           p       = map_dbl(tt, "p.value"),
+           tval = map_dbl(tt, \(x) unname(x$statistic)),
+           df   = map_dbl(tt, \(x) unname(x$parameter)))
 
 # 4. Table with all three comparisons
 f1 <- \(x) str_replace_all(sprintf("%.1f", x), "-", "$-$")
@@ -833,14 +835,21 @@ fp <- \(p) ifelse(p < 0.001, "$<$ 0.001", sprintf("%.3f", p))
 # Supplementaries
 # shift_tests |> 
 #     arrange(match(Mixture, c("Rep50", "Art50", "Alg50")), Period) |> 
-#     transmute(Mixture = ifelse(duplicated(Mixture), "", Mixture), Period,
-#               C = f1(mean_C), G = f1(mean_G),
-#               Diff = paste0(f1(diff), " (", f1(ci_low), " to ", f1(ci_high), ")"),
-#               P = fp(p)) |> 
-#     kable(format = "latex", booktabs = TRUE, escape = FALSE, align = "llrrrr",
+#     transmute(
+#         Mixture = ifelse(duplicated(Mixture), "", Mixture),
+#         Period,
+#         n,
+#         C = f1(mean_C),
+#         G = f1(mean_G),
+#         Diff = paste0(f1(diff), " (", f1(ci_low), " to ", f1(ci_high), ")"),
+#         t = f1(tval),
+#         df = df,
+#         P = fp(p)
+#     ) |> 
+#     kable(format = "latex", booktabs = TRUE, escape = FALSE, align = "llrrrrrrr",
 #           linesep = c("", "", "\\addlinespace"),
-#           col.names = c("Mixture", "Period", "Regular cutting", "Cow grazing",
-#                         "Difference (95\\% CI)", "\\textit{P}")) |> 
+#           col.names = c("Mixture", "Period", "\\textit{n}", "Regular cutting", "Cow grazing",
+#                         "Difference (95\\% CI)", "\\textit{t}", "Df", "\\textit{P}")) |> 
 #     cat()
 
 # 5. Overall test over all three years (mixed model instead of aov, because of missing sample)
