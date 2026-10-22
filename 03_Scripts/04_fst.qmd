@@ -302,15 +302,22 @@ fst_heat_col_cv_man <- (fst_heat_cv_man[["2020"]] / fst_heat_cv_man[["2022"]] / 
 # )
 
 # a. and b.
-# Mean
-fst_heat_final_mean_mean <- ((fst_heat_mean[["C"]] / fst_heat_mean[["G"]] / fst_heat_mean[["GS"]]) |
-    (fst_heat_mean_man[["2020"]] / fst_heat_mean_man[["2022"]] / fst_heat_mean_man[["2023"]])) +
+# Mean with added subfigure titles
+fst_heat_final_mean_mean <- (
+    (
+        (fst_heat_mean[["C"]]  + ggtitle("Regular cutting")) /
+        (fst_heat_mean[["G"]]  + ggtitle("Cow grazing")) /
+        (fst_heat_mean[["GS"]] + ggtitle("Simulated grazing"))
+    ) |
+    (
+        (fst_heat_mean_man[["2020"]] + ggtitle("2020")) /
+        (fst_heat_mean_man[["2022"]] + ggtitle("2022")) /
+        (fst_heat_mean_man[["2023"]] + ggtitle("2023"))
+    )
+) +
     plot_layout(guides = "collect") & 
     theme(legend.position = "bottom") &
-    plot_annotation(
-        tag_levels = "a"
-    ) & 
-    labs(title = NULL) &
+    plot_annotation(tag_levels = "a") & 
     theme_fig(8)
 
 fst_heat_final_mean_mean
