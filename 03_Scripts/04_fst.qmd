@@ -73,7 +73,7 @@ group_levels_man <- expand_grid(Cultivar = cultivars, Management = mgmts) |>
 # tick_labels <- group_levels
 tick_labels <- str_remove(group_levels, "(?<=_)\\d{2}")
 
-tick_labels_man <- group_levels_man
+tick_labels_man <- str_replace(group_levels_man, "_GS$", "_SG")
 
 
 # 2. Function to summarise to cultivar-year group pairs within one management 
