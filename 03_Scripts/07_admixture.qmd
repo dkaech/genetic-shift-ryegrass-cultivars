@@ -741,7 +741,7 @@ admixture_line_gg <- function(data_in, group_filter, mix_cultivar, other, mixtur
             breaks = seq(0, 100, 25),
             labels = function(x) paste0(x, "%")
         ) +
-        labs(x = NULL, y = "Share of Araias ancestry [%]", title = mixture) +
+        labs(x = NULL, y = "Proportion of Araias [%]", title = mixture) +
         # double strokes on the x axis between 2020 and 2022
         annotate("segment", x = c(1.43, 1.49), xend = c(1.51, 1.57), y = -8, yend = -2, linewidth = .5) +
         coord_cartesian(ylim = c(0, 100), clip = "off") +
@@ -897,7 +897,7 @@ ari_ci_gg <- function(mixture) {
         scale_color_manual(values = c("Regular cutting" = "#0072B2", "Cow grazing" = "#D55E00"), name = NULL) +
         scale_y_continuous(labels = \(x) paste0(x, "%")) +
         coord_cartesian(clip = "off") +
-        labs(x = NULL, y = "Share of Araias ancestry [%]", title = mixture) +
+        labs(x = NULL, y = "Proportion of Araias [%]", title = mixture) +
         theme_bw() +
         theme(
             text = element_text(color = "black", size = 15),

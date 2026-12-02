@@ -1,5 +1,5 @@
 ---
-title: "Manuscript Cultivar Composition under different Managements - dissertation version"
+title: "Manuscript Cultivar Composition under different Managements"
 author: "Damian Käch"
 date-modified: last-modified
 format: 

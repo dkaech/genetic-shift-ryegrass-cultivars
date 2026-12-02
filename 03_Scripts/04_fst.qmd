@@ -373,4 +373,22 @@ ggsave(
 #     ) |> 
 #     pull(Fst_pairwise) |>
 #     sd() 
+
+# Overall values per cultivar pair
+# pairwise_fst_long |>
+#   filter(
+#     !str_detect(Cultivar1, "_"),
+#     !str_detect(Cultivar2, "_"),
+#     Cultivar1 != Cultivar2
+#   ) |>
+#   group_by(
+#     cultivar_a = pmin(Cultivar1, Cultivar2),
+#     cultivar_b = pmax(Cultivar1, Cultivar2)
+#   ) |>
+#   summarise(
+#     n = sum(!is.na(Fst_pairwise)),
+#     mean_fst = mean(Fst_pairwise, na.rm = TRUE),
+#     sd_fst = sd(Fst_pairwise, na.rm = TRUE),
+#     .groups = "drop"
+#   )
 ```
