@@ -4,8 +4,6 @@ This repository contains the code used in the following study:
 
 Damian Käch, Beat Reidy, Bruno Studer, Roland Kölliker
 
-Preprint 2026, doi: [PREPRINT DOI]
-
 Data: Zenodo, doi: [10.5281/zenodo.25485923](https://doi.org/10.5281/zenodo.25485923)
 
 Raw sequencing reads: NCBI SRA, BioProject [PRJNAxxxxxx]
