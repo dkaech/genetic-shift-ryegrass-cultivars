@@ -136,8 +136,8 @@ conda install bioconda::admixture
 # Create index
 sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools index -f --threads 4 ddRAD_var_call_all_filtered_dp20.vcf.gz"
 # Rename samples
-dos2unix 02_samples_keep.txt
-sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools reheader ddRAD_var_call_all_filtered_dp20.vcf.gz --samples 02_samples_keep.txt --threads 4 -o ddRAD_renamed.bcf"
+dos2unix 07_samples_keep.txt
+sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools reheader ddRAD_var_call_all_filtered_dp20.vcf.gz --samples 07_samples_keep.txt --threads 4 -o ddRAD_renamed.bcf"
 # Index
 sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools index --threads 4 -f ddRAD_renamed.bcf"
 # Extract sample names containing suffix "remove"
@@ -148,9 +148,9 @@ sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools view d
 sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools index --threads 4 -f ddRAD_renamed_removed.bcf"
 
 # ii. SNPs
-dos2unix 02_snps_keep.tsv
+dos2unix 07_snps_keep.tsv
 # Filter
-sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools view ddRAD_renamed_removed.bcf -T 02_snps_keep.tsv --threads 4 -Ob -o ddRAD_renamed_removed_snp_removed.bcf"
+sbatch --time=1:00:00 --cpus-per-task=4 --mem-per-cpu=1G --wrap="bcftools view ddRAD_renamed_removed.bcf -T 07_snps_keep.tsv --threads 4 -Ob -o ddRAD_renamed_removed_snp_removed.bcf"
 # Index (no batch job needed due to reduced file size)
 bcftools index --threads 4 -f ddRAD_renamed_removed_snp_removed.bcf
 
@@ -161,13 +161,13 @@ bcftools stats ddRAD_renamed_removed_snp_removed.bcf > ddRAD_renamed_removed_snp
 # Generate bcf and index for each group
 dos2unix admixture_groups.sh
 
-sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_sc.txt cultivar/cultivar.bcf \
-sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_rep50_c.txt c_rep50/c_rep50.bcf \
-sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_rep50_g.txt g_rep50/g_rep50.bcf \
-sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_art50_c.txt c_art50/c_art50.bcf \
-sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_art50_g.txt g_art50/g_art50.bcf \
-sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_alg50_c.txt c_alg50/c_alg50.bcf \
-sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 02_admix_group_alg50_g.txt g_alg50/g_alg50.bcf
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 07_admix_group_sc.txt cultivar/cultivar.bcf
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 07_admix_group_rep50_c.txt c_rep50/c_rep50.bcf
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 07_admix_group_rep50_g.txt g_rep50/g_rep50.bcf
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 07_admix_group_art50_c.txt c_art50/c_art50.bcf
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 07_admix_group_art50_g.txt g_art50/g_art50.bcf
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 07_admix_group_alg50_c.txt c_alg50/c_alg50.bcf
+sh admixture_groups.sh ddRAD_renamed_removed_snp_removed.bcf 07_admix_group_alg50_g.txt g_alg50/g_alg50.bcf
 
 # Generate .bed, .bim., and .fam files
 dos2unix admixture_groups.plink.sh

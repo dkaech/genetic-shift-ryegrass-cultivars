@@ -48,7 +48,7 @@ Create ten folders (i.e., one per sublibrary) for the demultiplexed reads and a 
 # Conda environment
 conda create -n demultiplex
 conda activate demultiplex
-conda cdinstall bioconda::stacks
+conda install bioconda::stacks
 
 # Convert files and demultiplex
 dos2unix submit.process_radtags.slurm.sh
