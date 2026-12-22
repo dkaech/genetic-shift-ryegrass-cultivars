@@ -6,7 +6,7 @@ Damian Käch, Beat Reidy, Bruno Studer, Roland Kölliker
 
 Data: Zenodo, doi: [10.5281/zenodo.25485923](https://doi.org/10.5281/zenodo.25485923)
 
-Raw sequencing reads: NCBI SRA, BioProject [PRJNAxxxxxx]
+Raw sequencing reads: NCBI SRA, BioProject [PRJNA1582386]
 
 
 ## 🧪 Overview
